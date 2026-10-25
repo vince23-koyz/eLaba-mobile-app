@@ -171,4 +171,3 @@ const styles = StyleSheet.create({
 	headerTitle: { fontSize: 20, fontWeight: '700', color: '#fff', flex: 1, textAlign: 'center' },
 	center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 16 }
 });
-

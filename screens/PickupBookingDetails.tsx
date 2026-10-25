@@ -23,9 +23,7 @@ type Booking = {
   payment_status?: string;
 };
 
-const isPaidGcash = (booking: Booking) =>
-  (booking.payment_method || '').toLowerCase() === 'gcash' &&
-  ['paid', 'success', 'succeeded', 'completed'].includes((booking.payment_status || '').toLowerCase());
+const isGcash = (booking: Booking) => (booking.payment_method || '').toLowerCase() === 'gcash';
 
 type Delivery = {
   pickup_address?: string;
@@ -147,15 +145,25 @@ const PickupBookingDetails: React.FC<Props> = ({ route, navigation }) => {
               customer_id: booking.customer_id,
             });
             await fetchDetails();
-            if (isPaidGcash(booking)) {
+            if (isGcash(booking)) {
               const refundStatus = String(response.data?.refund?.status || '').toLowerCase();
-              const refundMessage = response.data?.refund_error || refundStatus === 'failed'
-                ? 'Your booking was cancelled, but the automatic refund failed to start. Check Refunds for its status.'
-                : refundStatus === 'succeeded'
-                  ? 'Your booking was cancelled and the GCash refund succeeded.'
-                  : refundStatus
-                    ? 'Your booking was cancelled and the automatic GCash refund is being processed. Check Refunds for its status.'
-                    : 'Your booking was cancelled. The system will handle the refund when the GCash payment is confirmed.';
+              const refundError = response.data?.refund_error;
+              const paymentIsConfirmed = ['paid', 'success', 'succeeded', 'completed']
+                .includes((booking.payment_status || '').toLowerCase());
+              let refundMessage: string;
+              if (refundError) {
+                refundMessage = `Your booking was cancelled, but the refund could not be queued: ${refundError} If GCash charged you, contact support with your booking number.`;
+              } else if (refundStatus === 'pending' && !paymentIsConfirmed) {
+                refundMessage = 'Your refund request is queued and waiting for PayMongo to confirm the payment. Check Refunds for updates.';
+              } else if (refundStatus === 'failed') {
+                refundMessage = 'Your booking was cancelled, but the automatic refund failed to start. Check Refunds for its status.';
+              } else if (refundStatus === 'succeeded') {
+                refundMessage = 'Your booking was cancelled and the GCash refund succeeded.';
+              } else if (refundStatus) {
+                refundMessage = 'Your booking was cancelled and the automatic GCash refund is being processed. Check Refunds for its status.';
+              } else {
+                refundMessage = 'Your booking was cancelled. No refund request was created. If GCash charged you, contact support with your booking number.';
+              }
               showAlert(
                 'Booking Cancelled',
                 refundMessage,

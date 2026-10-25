@@ -8,6 +8,7 @@ export interface GCashPaymentResponse {
   data: {
     paymentIntentId: string;
     paymongoPaymentId?: string | null;
+    paymentRecordId?: number;
     paymentMethodId: string;
     redirectUrl: string;
     clientKey: string;

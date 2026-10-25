@@ -8,6 +8,7 @@ import paymongoService from '../../services/paymongoService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { WebView } from 'react-native-webview';
 import { useAlert } from '../../context/AlertContext';
+import { api, API_ENDPOINTS } from '../../config/api';
 
  type PaymentMethodRouteProp = RouteProp<RootStackParamList, 'PaymentMethod'>;
  type PaymentMethodNavProp = NativeStackNavigationProp<RootStackParamList, 'PaymentMethod'>;
@@ -28,8 +29,46 @@ import { useAlert } from '../../context/AlertContext';
     const [gcashRedirectUrl, setGcashRedirectUrl] = useState<string | null>(null);
     const [gcashPaymentIntentId, setGcashPaymentIntentId] = useState<string | null>(null);
     const [gcashPaymongoPaymentId, setGcashPaymongoPaymentId] = useState<string | null>(null);
+    const [gcashPaymentRecordId, setGcashPaymentRecordId] = useState<number | null>(null);
     const [webViewError, setWebViewError] = useState<string | null>(null);
     const [isCheckingStatus, setIsCheckingStatus] = useState<boolean>(false);
+
+    const cleanupFailedCheckout = async () => {
+      if (!params.booking_id || !params.customer_id) return;
+      try {
+        await api.post(API_ENDPOINTS.PAYMENTS.GCASH.CLEANUP(params.booking_id), {
+          customer_id: params.customer_id,
+        });
+      } catch (error: any) {
+        console.warn('Unable to clean up failed GCash booking:', error.response?.data || error.message);
+      }
+    };
+
+    const handleCloseGCashWebView = async () => {
+      if (gcashPaymentIntentId) {
+        try {
+          const status = await paymongoService.checkPaymentStatus(gcashPaymentIntentId);
+          if (status === 'succeeded') {
+            setShowGCashWebView(false);
+            const details = await paymongoService.getPaymentStatusDetails(gcashPaymentIntentId);
+            navigation.navigate('Confirmation', {
+              ...params,
+              payment: 'gcash',
+              paymentStatus: 'paid',
+              paymongoPaymentId: gcashPaymongoPaymentId || details.paymongoPaymentId || undefined,
+              paymentIntentId: gcashPaymentIntentId,
+              paymentRecordId: gcashPaymentRecordId || params.paymentRecordId,
+              booking_id: params.booking_id,
+            });
+            return;
+          }
+          if (status === 'canceled') await cleanupFailedCheckout();
+        } catch (error: any) {
+          console.warn('Unable to verify GCash payment before closing checkout:', error.message);
+        }
+      }
+      setShowGCashWebView(false);
+    };
 
   useEffect(() => {
     (async () => {
@@ -46,21 +85,39 @@ import { useAlert } from '../../context/AlertContext';
     if (method === 'gcash') {
       try {
         setLoading(true);
-        const name = (await AsyncStorage.getItem('customerName')) || 'Customer';
-        const lastName = (await AsyncStorage.getItem('customerLastName')) || '';
-        const email = (await AsyncStorage.getItem('customerEmail')) || 'customer@elaba.com';
-        const phone = (await AsyncStorage.getItem('customerPhone')) || '09123456789';
-        const customerInfo = { name: `${name} ${lastName}`.trim(), email, phone };
+        const [name, lastName, storedEmail, phone] = await AsyncStorage.multiGet([
+          'customerName',
+          'customerLastName',
+          'customerEmail',
+          'customerPhone',
+        ]);
+        const customerName = [name[1], lastName[1]].filter(Boolean).join(' ').trim();
+        if (!customerName || !phone[1]) {
+          showAlert(
+            'Incomplete Customer Information',
+            'Please make sure your name and phone number are saved in your customer profile before paying with GCash.',
+            undefined,
+            'warning'
+          );
+          return;
+        }
+        const customerInfo = {
+          name: customerName,
+          email: storedEmail[1] || 'customer@elaba.com',
+          phone: phone[1],
+        };
 
   const description = `eLaba - ${params.shop_name ? `${params.shop_name} - ` : ''}${params.serviceName} (${params.booking_type})`;
         const result = await paymongoService.createGCashPayment(
           params.total,
           description,
-          customerInfo
+          customerInfo,
+          params.booking_id
         );
 
         setGcashPaymentIntentId(result.paymentIntentId);
         setGcashPaymongoPaymentId(result.paymongoPaymentId || null);
+        setGcashPaymentRecordId(result.paymentRecordId || null);
         setGcashRedirectUrl(result.redirectUrl);
 
         if (result.redirectUrl) {
@@ -78,9 +135,12 @@ import { useAlert } from '../../context/AlertContext';
               payment: 'gcash',
               paymentStatus: 'paid',
               paymongoPaymentId: providerPaymentId || undefined,
-              paymentIntentId: result.paymentIntentId
+              paymentIntentId: result.paymentIntentId,
+              paymentRecordId: result.paymentRecordId,
+              booking_id: params.booking_id
             });
           } else if (status === 'canceled') {
+            await cleanupFailedCheckout();
             showAlert('Payment Canceled', 'Your payment was canceled.', undefined, 'warning');
           } else {
             showAlert('Payment Pending', 'Payment is still processing, please try again.', undefined, 'info');
@@ -88,6 +148,7 @@ import { useAlert } from '../../context/AlertContext';
         }
 
       } catch (e: any) {
+        await cleanupFailedCheckout();
         showAlert('Payment Error', e.message || 'Failed to initialize GCash payment', undefined, 'error');
       } finally {
         setLoading(false);
@@ -118,9 +179,12 @@ import { useAlert } from '../../context/AlertContext';
               payment: 'gcash',
               paymentStatus: 'paid',
               paymongoPaymentId: providerPaymentId || undefined,
-              paymentIntentId: gcashPaymentIntentId
+              paymentIntentId: gcashPaymentIntentId,
+              paymentRecordId: gcashPaymentRecordId || params.paymentRecordId,
+              booking_id: params.booking_id
             });
           } else if (status === 'canceled') {
+            await cleanupFailedCheckout();
             showAlert('Payment Canceled', 'Your payment was canceled.', undefined, 'warning');
           } else {
             showAlert('Payment Pending', 'Payment verification is still in progress.', undefined, 'info');
@@ -138,6 +202,7 @@ import { useAlert } from '../../context/AlertContext';
       }
     } else if (url.startsWith('https://example.com/cancel') || url.includes('cancel')) {
       setShowGCashWebView(false);
+      await cleanupFailedCheckout();
       showAlert('Payment Canceled', 'You cancelled the payment.', undefined, 'warning');
     }
   };
@@ -185,7 +250,7 @@ import { useAlert } from '../../context/AlertContext';
       <Modal
         visible={showGCashWebView}
         animationType="slide"
-        onRequestClose={() => setShowGCashWebView(false)}
+        onRequestClose={handleCloseGCashWebView}
       >
         <SafeAreaView style={{ flex: 1, backgroundColor: '#fff' }}>
           {gcashRedirectUrl ? (

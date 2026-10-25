@@ -9,6 +9,7 @@ class SocketService {
   private lifecycleHandlersAttached = false;
   private receiveMessageHandlers = new Set<(message: any) => void>();
   private messageUnsentHandlers = new Set<(payload: any) => void>();
+  private shopStatusUpdatedHandlers = new Set<(event: { shopId: string | number; status?: string }) => void>();
 
   private constructor() {}
 
@@ -55,6 +56,9 @@ class SocketService {
     });
 
     this.attachLifecycleHandlers();
+    this.shopStatusUpdatedHandlers.forEach(handler => {
+      this.socket?.on('publicShopStatusUpdated', handler);
+    });
   }
 
   private attachLifecycleHandlers() {
@@ -64,8 +68,10 @@ class SocketService {
 
     this.socket.on('connect', () => {
       console.log('🟢 Connected to server:', this.socket?.id);
-      this.socket?.emit('join', { userId: this.currentUserId, userType: this.currentUserType });
-      console.log('👤 Joined user room:', { userId: this.currentUserId, userType: this.currentUserType });
+      if (this.currentUserId) {
+        this.socket?.emit('join', { userId: this.currentUserId, userType: this.currentUserType });
+        console.log('👤 Joined user room:', { userId: this.currentUserId, userType: this.currentUserType });
+      }
     });
 
     this.socket.on('disconnect', (reason) => {
@@ -74,7 +80,9 @@ class SocketService {
 
     this.socket.on('reconnect', (attemptNumber) => {
       console.log('🔄 Reconnected to server after', attemptNumber, 'attempts');
-      this.socket?.emit('join', { userId: this.currentUserId, userType: this.currentUserType });
+      if (this.currentUserId) {
+        this.socket?.emit('join', { userId: this.currentUserId, userType: this.currentUserType });
+      }
     });
 
     this.socket.on('reconnect_attempt', (attemptNumber) => {
@@ -266,6 +274,18 @@ class SocketService {
     if (this.socket) {
       this.socket.off('refundUpdated');
     }
+  }
+
+  onShopStatusUpdated(callback: (event: { shopId: string | number; status?: string }) => void) {
+    if (!this.shopStatusUpdatedHandlers.has(callback)) {
+      this.shopStatusUpdatedHandlers.add(callback);
+      this.socket?.on('publicShopStatusUpdated', callback);
+    }
+  }
+
+  offShopStatusUpdated(callback: (event: { shopId: string | number; status?: string }) => void) {
+    this.shopStatusUpdatedHandlers.delete(callback);
+    this.socket?.off('publicShopStatusUpdated', callback);
   }
 
   onRescheduleReviewed(callback: (payload: { bookingId?: number; booking_id?: number; status?: 'Approved' | 'Rejected' }) => void) {

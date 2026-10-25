@@ -26,6 +26,7 @@ import useShops from '../../hook/useShops';
 import useShopServices from '../../hook/useShopServices';
 import { API_CONFIG } from '../../config/api';
 import { isShopOpenForBookings } from '../../utils/shopAvailability';
+import { getServiceMaxKg, getServicePriceTiers } from '../../utils/servicePricing';
 
 type ShopDetailsNavProp = NativeStackNavigationProp< RootStackParamList,'ShopDetails'>;
 type ShopDetailsRouteProp = RouteProp<RootStackParamList, 'ShopDetails'>;
@@ -345,41 +346,61 @@ export default function ShopDetailsScreen() {
           activeTab === 'services' ? (
             <TouchableOpacity
               style={styles.serviceCard}
+              accessibilityRole="button"
+              accessibilityLabel={`${item.offers}, ${expandedService === item.service_id ? 'collapse' : 'show'} service details`}
               onPress={() =>
                 setExpandedService(expandedService === item.service_id ? null : item.service_id)
               }
               activeOpacity={0.9}
             >
-              <View style={styles.serviceContent}>
-                <View style={styles.serviceHeader}>
-                  <Text style={styles.serviceName}>{item.offers}</Text>
-                  <View style={styles.priceContainer}>
-                    <Text style={styles.priceCurrency}>₱</Text>
-                    <Text style={styles.servicePrice}>{item.price}</Text>
+              {(() => {
+                const tiers = getServicePriceTiers(item);
+                const isWeightPriced = tiers.length > 0;
+                const isExpanded = expandedService === item.service_id;
+                return (
+                  <View style={styles.serviceContent}>
+                    <View style={styles.serviceHeader}>
+                      <View style={styles.serviceTitleBlock}>
+                        <Text style={styles.serviceName}>{item.offers}</Text>
+                        {isWeightPriced && (
+                          <Text style={styles.serviceMaxWeight}>{getServiceMaxKg(item)} kls (max)</Text>
+                        )}
+                      </View>
+                      <View style={styles.priceContainer}>
+                        <Text style={styles.priceCurrency}>₱</Text>
+                        <Text style={styles.servicePrice}>
+                          {Number(isWeightPriced ? tiers[0].price : item.price).toFixed(2)}
+                        </Text>
+                      </View>
+                    </View>
+
+                    {isWeightPriced && isExpanded ? (
+                      <View style={styles.priceTiersPanel}>
+                        {tiers.map((tier, index) => {
+                          const weightLabel = index === 0
+                            ? `${tier.max_kg} kg & below`
+                            : `${tier.max_kg} kg`;
+                          return (
+                            <View key={`${item.service_id}-price-tier-${tier.max_kg}`} style={styles.priceTierRow}>
+                              <Text style={styles.priceTierAmount}>{Number(tier.price).toFixed(2)}</Text>
+                              <Text style={styles.priceTierWeight}>{weightLabel}</Text>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    ) : null}
+
+                    {item.description ? (
+                      <Text
+                        style={[styles.serviceDesc, isWeightPriced && !isExpanded && styles.weightServiceDescription]}
+                        numberOfLines={isExpanded ? undefined : 2}
+                      >
+                        {item.description}
+                      </Text>
+                    ) : null}
                   </View>
-                </View>
-                
-                <Text
-                  style={styles.serviceDesc}
-                  numberOfLines={expandedService === item.service_id ? undefined : 2}
-                >
-                  {item.description}
-                </Text>
-                
-                {/* Only show Read More button if description is long enough */}
-                {item.description && item.description.length > 100 && (
-                  <TouchableOpacity 
-                    style={styles.expandButton}
-                    onPress={() =>
-                      setExpandedService(expandedService === item.service_id ? null : item.service_id)
-                    }
-                  >
-                    <Text style={styles.expandText}>
-                      {expandedService === item.service_id ? "Show Less" : "Read More"}
-                    </Text>
-                  </TouchableOpacity>
-                )}
-              </View>
+                );
+              })()}
             </TouchableOpacity>
           ) : null
         }
@@ -792,16 +813,24 @@ const styles = StyleSheet.create({
   serviceHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     marginBottom: 6,
+  },
+  serviceTitleBlock: {
+    flex: 1,
+    marginRight: 10,
   },
   serviceName: { 
     fontSize: 15, 
     fontWeight: '700', 
     color: '#2c3e50',
     flex: 1,
-    marginRight: 10,
     letterSpacing: 0.2,
+  },
+  serviceMaxWeight: {
+    marginTop: 2,
+    color: '#5a5360',
+    fontSize: 12,
   },
   priceContainer: {
     flexDirection: 'row',
@@ -829,6 +858,36 @@ const styles = StyleSheet.create({
     color: '#5a6c7d', 
     lineHeight: 18,
     marginBottom: 8,
+  },
+  weightServiceDescription: {
+    marginBottom: 0,
+  },
+  priceTiersPanel: {
+    alignSelf: 'flex-end',
+    width: '56%',
+    marginTop: 4,
+    marginBottom: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: '#fff7ff',
+  },
+  priceTierRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'flex-end',
+    paddingVertical: 3,
+  },
+  priceTierAmount: {
+    color: '#111827',
+    fontSize: 17,
+    fontWeight: '500',
+    marginRight: 6,
+  },
+  priceTierWeight: {
+    color: '#111827',
+    fontSize: 12,
+    fontWeight: '600',
   },
   expandButton: {
     alignSelf: 'flex-start',

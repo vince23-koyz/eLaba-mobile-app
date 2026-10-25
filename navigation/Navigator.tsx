@@ -56,6 +56,8 @@ export type RootStackParamList = {
       service_id: number;
       offers: string;
       price: number;
+      max_kg?: number | string | null;
+      price_tiers?: Array<{ max_kg: number; price: number }> | string | null;
       description?: string;
     }[];
     shop_id: number;
@@ -70,20 +72,24 @@ export type RootStackParamList = {
     selectedService: number;
     serviceName: string;
     servicePrice: number;
+    estimatedWeightKg?: number;
     selectedDate: string;
     pickUpFee: number;
     total: number;
     shop_id: number;
     shop_name: string;
     customer_id: number;
+    booking_id?: number;
     paymongoPaymentId?: string;
     paymentIntentId?: string;
+    paymentRecordId?: number;
   };
   Confirmation: { 
     booking_type: 'Walk in' | 'Pick up'; 
     selectedService: number; 
     serviceName: string;
     servicePrice: number;
+    estimatedWeightKg?: number;
     selectedDate: string; 
     payment: 'gcash' | 'cash' | 'cod';
     pickUpFee: number;
@@ -91,9 +97,11 @@ export type RootStackParamList = {
     shop_id: number;
     shop_name: string;
     customer_id: number;
+    booking_id?: number;
     paymentStatus?: 'paid' | 'pending';
     paymongoPaymentId?: string;
     paymentIntentId?: string;
+    paymentRecordId?: number;
     // Pickup/delivery fields
     pickup_address?: string;
     delivery_address?: string;
@@ -105,6 +113,7 @@ export type RootStackParamList = {
     booking_type: 'Walk in' | 'Pick up';
     serviceName: string;
     servicePrice: number;
+    estimatedWeightKg?: number;
     selectedDate: string;
     payment: 'gcash' | 'cash' | 'cod';
     pickUpFee: number;
@@ -123,6 +132,7 @@ export type RootStackParamList = {
     booking_type: 'Walk in' | 'Pick up';
     serviceName: string;
     servicePrice: number;
+    estimatedWeightKg?: number;
     selectedDate: string;
     payment: 'gcash' | 'cash' | 'cod';
     pickUpFee: number;
@@ -246,7 +256,11 @@ const Navigator = () => {
         <Stack.Screen 
           name="Confirmation" 
           component={ConfirmationScreen}
-          options={{ headerShown: false }}
+          options={({ route }) => ({
+            headerShown: false,
+            gestureEnabled: !(route.params.payment === 'gcash' && route.params.paymentStatus === 'paid'),
+            headerBackButtonMenuEnabled: false,
+          })}
         />
         <Stack.Screen 
           name="BookingReceipt" 

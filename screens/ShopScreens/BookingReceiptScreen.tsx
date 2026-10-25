@@ -31,6 +31,7 @@ export default function BookingReceiptScreen({ route }: { route: BookingReceiptR
     booking_type,
     serviceName,
     servicePrice,
+    estimatedWeightKg,
     selectedDate,
     payment,
     pickUpFee,
@@ -187,6 +188,12 @@ export default function BookingReceiptScreen({ route }: { route: BookingReceiptR
             <Text style={styles.sectionLabel}>Service</Text>
             <Text style={styles.sectionValue}>{serviceName}</Text>
           </View>
+          {estimatedWeightKg ? (
+            <View style={styles.sectionRow}>
+              <Text style={styles.sectionLabel}>Estimated weight</Text>
+              <Text style={styles.sectionValue}>{estimatedWeightKg} kg</Text>
+            </View>
+          ) : null}
           <View style={styles.sectionRow}>
             <Text style={styles.sectionLabel}>Type</Text>
             <Text style={styles.sectionValue}>{booking_type}</Text>

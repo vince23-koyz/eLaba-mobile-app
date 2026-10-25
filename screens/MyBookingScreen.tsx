@@ -43,6 +43,7 @@ interface OrderItem {
   customer_last_name: string;
   service_name?: string;
   service_description?: string;
+  estimated_weight_kg?: number | null;
   payment_id?: number;
   payment_method?: string;
   payment_status?: string;
@@ -72,6 +73,7 @@ export default function MyBookingScreen() {
   const processingRotation = useRef(new Animated.Value(0)).current;
   const processingAnimation = useRef<Animated.CompositeAnimation | null>(null);
   const skeletonShimmer = useRef(new Animated.Value(0)).current;
+  const lastGcashReconcileAt = useRef(0);
   const skeletonTranslate = skeletonShimmer.interpolate({
     inputRange: [0, 1],
     outputRange: [-260, 260],
@@ -280,7 +282,37 @@ export default function MyBookingScreen() {
           : [];
 
       if (Array.isArray(rows)) {
-        setOrders(rows as any);
+        let visibleRows = rows;
+        if (Date.now() - lastGcashReconcileAt.current >= 60000) {
+          lastGcashReconcileAt.current = Date.now();
+          const unpaidGcashBookings = rows.filter((order: OrderItem) =>
+            String(order.payment_method || '').toLowerCase() === 'gcash' &&
+            String(order.payment_status || '').toLowerCase() !== 'paid'
+          );
+          const cleanupResults = await Promise.all(unpaidGcashBookings.map(async (order: OrderItem) => {
+            try {
+              const cleanup = await api.post(API_ENDPOINTS.PAYMENTS.GCASH.CLEANUP(order.booking_id), {
+                customer_id: customerId,
+              });
+              return cleanup.data?.deleted === true;
+            } catch (cleanupError: any) {
+              console.warn('Unable to verify pending GCash booking:', cleanupError.response?.data || cleanupError.message);
+              return false;
+            }
+          }));
+          if (cleanupResults.some(Boolean)) {
+            const refreshedResponse = await api.get(API_ENDPOINTS.BOOKINGS.BASE, {
+              params: { customer_id: customerId },
+            });
+            const refreshedPayload = refreshedResponse?.data;
+            visibleRows = Array.isArray(refreshedPayload)
+              ? refreshedPayload
+              : Array.isArray(refreshedPayload?.data)
+                ? refreshedPayload.data
+                : [];
+          }
+        }
+        setOrders(visibleRows as any);
       } else {
         console.error('Invalid response format:', payload);
         setOrders([]);
@@ -421,6 +453,23 @@ export default function MyBookingScreen() {
     return isPickup ? order.pickup_date : order.booking_date;
   };
 
+  const getDateSearchValues = (dateString?: string) => {
+    if (!dateString) return [];
+
+    const date = new Date(dateString);
+    if (Number.isNaN(date.getTime())) return [dateString];
+
+    const monthName = date.toLocaleDateString('en-US', { month: 'long' });
+    const monthShortName = date.toLocaleDateString('en-US', { month: 'short' });
+    return [
+      dateString,
+      formatDate(dateString),
+      monthName,
+      monthShortName,
+      ...(monthName === 'September' ? ['Sept'] : []),
+    ];
+  };
+
   const getCreatedTimestamp = (order: OrderItem) => {
     const timestamp = order.created_at ? Date.parse(order.created_at) : NaN;
     return Number.isNaN(timestamp) ? 0 : timestamp;
@@ -451,11 +500,8 @@ export default function MyBookingScreen() {
         order.shop_name,
         order.service_name,
         order.service_description,
-        order.booking_status,
-        order.payment_method,
-        order.payment_status,
-        order.booking_date,
-        order.pickup_date,
+        ...getDateSearchValues(order.booking_date),
+        ...getDateSearchValues(order.pickup_date),
       ].some(value => String(value ?? '').toLowerCase().includes(normalizedQuery)));
     }
     return filtered.sort((a, b) => {
@@ -508,6 +554,7 @@ export default function MyBookingScreen() {
       receiptNumber: `ELB-${String(item.booking_id).padStart(5, '0')}`,
       booking_type: bookingType,
       serviceName: item.service_name || 'Laundry Service',
+      estimatedWeightKg: item.estimated_weight_kg ?? undefined,
       servicePrice: Number(item.total_amount || 0),
       selectedDate: getScheduledDate(item) || new Date().toISOString(),
       payment: (item.payment_method || 'cash').toLowerCase() === 'gcash' ? 'gcash' : (item.payment_method || 'cash').toLowerCase() === 'cash' ? 'cash' : 'cod',
@@ -806,7 +853,7 @@ export default function MyBookingScreen() {
           style={styles.searchInput}
           value={searchQuery}
           onChangeText={setSearchQuery}
-          placeholder="Search ID, shop, service, status, payment, or date"
+          placeholder="Search ID, shop, service, or date"
           placeholderTextColor="#94a3b8"
           autoCapitalize="none"
           autoCorrect={false}

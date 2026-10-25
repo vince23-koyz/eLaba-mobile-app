@@ -34,6 +34,7 @@ export default function TransactionHistory() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<TransactionRoute>();
   const [orders, setOrders] = useState<Order[]>([]);
+  const [refundStatusErrors, setRefundStatusErrors] = useState<Record<number, string>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [customerId, setCustomerId] = useState<number | null>(null);
@@ -81,16 +82,25 @@ export default function TransactionHistory() {
           const statusResponse = await api.get(
             API_ENDPOINTS.PAYMENTS.REFUND_STATUS(order.booking_id, customerId)
           );
-          return { bookingId: order.booking_id, status: statusResponse.data?.refund?.status };
-        } catch {
-          return null;
+          return { bookingId: order.booking_id, status: statusResponse.data?.refund?.status, error: null };
+        } catch (syncError: any) {
+          return {
+            bookingId: order.booking_id,
+            status: null,
+            error: syncError.response?.data?.message || 'Unable to verify payment status with PayMongo.'
+          };
         }
       }));
       const syncedStatuses = new Map(
         syncResults
-          .filter((result): result is { bookingId: number; status: string } => Boolean(result?.status))
+          .filter((result): result is { bookingId: number; status: string; error: null } => Boolean(result.status))
           .map(result => [result.bookingId, result.status])
       );
+      setRefundStatusErrors(Object.fromEntries(
+        syncResults
+          .filter((result): result is { bookingId: number; status: null; error: string } => Boolean(result.error))
+          .map(result => [result.bookingId, result.error])
+      ));
       setOrders(visibleOrders.map(order => ({
         ...order,
         refund_status: syncedStatuses.get(order.booking_id) || order.refund_status,
@@ -167,7 +177,10 @@ export default function TransactionHistory() {
   const refundableOrders = orders.filter((order) =>
     (order.booking_status || '').toLowerCase() === 'cancelled' &&
     (order.payment_method || '').toLowerCase() === 'gcash' &&
-    ['paid', 'success', 'succeeded', 'completed'].includes((order.payment_status || '').toLowerCase())
+    (
+      ['paid', 'success', 'succeeded', 'completed'].includes((order.payment_status || '').toLowerCase()) ||
+      Boolean(order.refund_id)
+    )
   );
 
   return (
@@ -252,11 +265,21 @@ export default function TransactionHistory() {
             refundableOrders.length === 0 ? (
               <View style={styles.emptyState}>
                 <Text style={styles.emptyTitle}>No refunds yet</Text>
-                <Text style={styles.emptyText}>Refunds for cancelled paid GCash bookings will appear here.</Text>
+                <Text style={styles.emptyText}>Refund requests for cancelled GCash bookings will appear here.</Text>
               </View>
             ) : refundableOrders.map((order) => {
               const refundStatus = (order.refund_status || '').toLowerCase();
-              const hasRefundRecord = ['pending', 'processing', 'succeeded', 'failed'].includes(refundStatus);
+              const hasRefundRecord = ['pending', 'processing', 'succeeded', 'failed', 'cancelled'].includes(refundStatus);
+              const verificationError = refundStatusErrors[order.booking_id];
+              const refundLabel = verificationError
+                ? 'UNABLE TO VERIFY PAYMENT STATUS - PULL TO RETRY'
+                : refundStatus === 'cancelled'
+                ? 'PAYMENT NOT COMPLETED - NO REFUND DUE'
+                : refundStatus === 'pending' && !['paid', 'success', 'succeeded', 'completed'].includes((order.payment_status || '').toLowerCase())
+                  ? 'REFUND QUEUED - WAITING FOR PAYMENT CONFIRMATION'
+                  : refundStatus === 'succeeded'
+                    ? 'REFUNDED'
+                    : `REFUND ${refundStatus.toUpperCase()}`;
               return (
                 <View key={order.booking_id} style={styles.refundCard}>
                   <View style={styles.shopHeaderFull}>
@@ -271,7 +294,7 @@ export default function TransactionHistory() {
                     </View>
                     {hasRefundRecord ? (
                       <View style={styles.refundStatusBox}>
-                        <Text style={styles.refundStatusText}>{refundStatus === 'succeeded' ? 'REFUNDED' : `REFUND ${refundStatus.toUpperCase()}`}</Text>
+                        <Text style={styles.refundStatusText}>{refundLabel}</Text>
                       </View>
                     ) : (
                       <View style={styles.refundStatusBox}>

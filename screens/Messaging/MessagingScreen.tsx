@@ -56,7 +56,7 @@ export default function MessagingScreen() {
   const isTablet = width >= 768;
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>(); 
   const isFocused = useIsFocused(); // Hook to detect when screen is focused
-  const [activeFilter, setActiveFilter] = useState('All Chats');
+  const [activeFilter, setActiveFilter] = useState<'All Chats' | 'Unread'>('All Chats');
   const [userId, setUserId] = useState<string>('');
   const [userType, setUserType] = useState<'customer' | 'admin'>('customer');
   const [shopsWithMessages, setShopsWithMessages] = useState<ShopWithLastMessage[]>([]);
@@ -407,21 +407,13 @@ export default function MessagingScreen() {
     }); 
   };
 
-  const handleFilterPress = (filter: string) => {
+  const handleFilterPress = (filter: 'All Chats' | 'Unread') => {
     setActiveFilter(filter);
     
     // Apply filtering logic
     switch (filter) {
       case 'All Chats':
         setFilteredShops(shopsWithMessages);
-        break;
-      case 'Recent':
-        // Show only chats from last 24 hours using timestamp
-        const last24Hours = Date.now() - 24 * 60 * 60 * 1000;
-        const recentChats = shopsWithMessages.filter(shop => {
-          return shop.lastMessageTimestamp && shop.lastMessageTimestamp >= last24Hours;
-        });
-        setFilteredShops(recentChats);
         break;
       case 'Unread':
         // Show only conversations with unread messages
@@ -433,7 +425,7 @@ export default function MessagingScreen() {
     }
   };
 
-  const renderFilterButton = (title: string, count?: number) => {
+  const renderFilterButton = (title: 'All Chats' | 'Unread', count?: number) => {
     const isActive = activeFilter === title;
     return (
       <TouchableOpacity 
@@ -516,7 +508,6 @@ export default function MessagingScreen() {
 
       <View style={[styles.filterContainer, { marginHorizontal: isTablet ? 24 : 16 }]}>
         {renderFilterButton('All Chats')}
-        {renderFilterButton('Recent')}
         {renderFilterButton('Unread', shopsWithMessages.filter(s => s.hasUnreadMessages).length)}
       </View>
 
@@ -546,8 +537,7 @@ export default function MessagingScreen() {
           messagesLoading ? null : (
             <View style={styles.emptyContainer}>
               <Text style={styles.emptyText}>
-                {activeFilter === 'Recent' ? 'No recent conversations' : 
-                 activeFilter === 'Unread' ? 'No unread messages' : 
+                {activeFilter === 'Unread' ? 'No unread messages' : 
                  'No conversations yet'}
               </Text>
               <Text style={styles.emptySubText}>

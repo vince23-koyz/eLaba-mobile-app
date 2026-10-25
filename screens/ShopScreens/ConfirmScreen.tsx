@@ -1,8 +1,8 @@
 // screens/ShopScreens/ConfirmationScreen.tsx
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, SafeAreaView, ScrollView, Image, BackHandler } from "react-native";
 import LinearGradient from "react-native-linear-gradient";
-import { RouteProp, useFocusEffect, useNavigation } from "@react-navigation/native";
+import { RouteProp, useFocusEffect, useNavigation, usePreventRemove } from "@react-navigation/native";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { RootStackParamList } from "../../navigation/Navigator";
 import { api, API_ENDPOINTS } from '../../config/api';
@@ -16,25 +16,51 @@ type ConfirmationNavProp = NativeStackNavigationProp<RootStackParamList, "Confir
 export default function ConfirmationScreen({ route }: { route: ConfirmationRouteProp }) {
   const navigation = useNavigation<ConfirmationNavProp>();
   const { showAlert } = useAlert();
-  const { booking_type, selectedService, serviceName, servicePrice, selectedDate, payment, pickUpFee, total, shop_id, customer_id, paymentStatus, paymongoPaymentId, paymentIntentId, shop_name, pickup_address, delivery_address, delivery_time } = route.params as any;
+  const { booking_type, selectedService, serviceName, servicePrice, estimatedWeightKg, selectedDate, payment, pickUpFee, total, shop_id, customer_id, paymentStatus, paymongoPaymentId, paymentIntentId, paymentRecordId, booking_id, shop_name, pickup_address, delivery_address, delivery_time } = route.params as any;
 
   const [loading, setLoading] = useState(false);
   const [customerLastName, setCustomerLastName] = useState<string | null>(null);
   const [customerName, setCustomerName] = useState<string | null>(null);
   const [bookingLocked, setBookingLocked] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
+  const isFinalizingRef = useRef(false);
+  const paymentConfirmed = payment === 'gcash' && paymentStatus === 'paid';
   const isPickupBooking = (booking_type || '').toLowerCase() === 'pick up';
   const customerAddressDisplay = isPickupBooking ? (pickup_address || delivery_address || 'Customer address') : null;
 
+  usePreventRemove(paymentConfirmed, ({ data }) => {
+    if (isFinalizingRef.current) {
+      isFinalizingRef.current = false;
+      navigation.dispatch(data.action);
+      return;
+    }
+    showAlert(
+      'Payment Complete',
+      'Your GCash payment is confirmed. Tap Complete Booking to finish and secure your booking.',
+      undefined,
+      'info'
+    );
+  });
+
   useFocusEffect(
     useCallback(() => {
-      if (!bookingLocked) return;
+      if (!paymentConfirmed && !bookingLocked) return;
 
-      const backAction = () => true;
+      const backAction = () => {
+        if (paymentConfirmed && !bookingLocked) {
+          showAlert(
+            'Payment Complete',
+            'Your GCash payment is confirmed. Tap Complete Booking to finish and secure your booking.',
+            undefined,
+            'info'
+          );
+        }
+        return true;
+      };
       const backHandler = BackHandler.addEventListener('hardwareBackPress', backAction);
 
       return () => backHandler.remove();
-    }, [bookingLocked])
+    }, [bookingLocked, paymentConfirmed, showAlert])
   );
 
   // Generate a pseudo receipt number
@@ -69,20 +95,50 @@ export default function ConfirmationScreen({ route }: { route: ConfirmationRoute
     loadCustomerLastName();
   }, []);
 
-  const goToPaymentIfNeeded = () => {
+  const goToPaymentIfNeeded = async () => {
     if (payment === 'gcash' && paymentStatus !== 'paid') {
-      navigation.navigate('PaymentMethod', {
-        booking_type,
-        selectedService,
-        serviceName,
-        servicePrice,
-        selectedDate,
-        pickUpFee,
-        total,
-        shop_id,
-        shop_name: '',
-        customer_id
-      });
+      setLoading(true);
+      try {
+        let pendingBookingId = booking_id;
+        if (!pendingBookingId) {
+          const bookingPayload: Record<string, unknown> = {
+            booking_type,
+            status: 'payment_pending',
+            total_amount: total,
+            shop_id,
+            service_id: selectedService,
+            customer_id,
+            estimated_weight_kg: estimatedWeightKg,
+          };
+          if ((booking_type || '').toLowerCase() === 'pick up') {
+            bookingPayload.pickup_date = selectedDate;
+          } else {
+            bookingPayload.booking_date = selectedDate;
+          }
+          const bookingRes = await api.post(API_ENDPOINTS.BOOKINGS.BASE, bookingPayload);
+          pendingBookingId = bookingRes.data.booking_id;
+        }
+
+        navigation.navigate('PaymentMethod', {
+          booking_type,
+          selectedService,
+          serviceName,
+          servicePrice,
+          estimatedWeightKg,
+          selectedDate,
+          pickUpFee,
+          total,
+          shop_id,
+          shop_name: shop_name || '',
+          customer_id,
+          booking_id: pendingBookingId,
+        });
+      } catch (error: any) {
+        console.error('Unable to prepare booking before payment:', error.response?.data || error);
+        showAlert('Booking Error', error.response?.data?.message || 'Could not save your booking before payment.', undefined, 'error');
+      } finally {
+        setLoading(false);
+      }
       return true;
     }
     return false;
@@ -91,46 +147,49 @@ export default function ConfirmationScreen({ route }: { route: ConfirmationRoute
   const finalizeBooking = async () => {
     if (bookingLocked) return;
     // If payment required and not yet done, redirect first
-    if (goToPaymentIfNeeded()) return;
+    if (await goToPaymentIfNeeded()) return;
     setLoading(true);
     try {
-      // Create booking
-      const isPickup = (booking_type || '').toLowerCase() === 'pick up';
-      const bookingPayload: any = {
-        booking_type,
-        status: "Pending",
-        total_amount: total,
-        shop_id,
-        service_id: selectedService,
-        customer_id,
-      };
-      
-      // For pick up, use pickup_date; for walk-in, use booking_date
-      if (isPickup) {
-        bookingPayload.pickup_date = selectedDate;
-      } else {
-        bookingPayload.booking_date = selectedDate;
+      let resolvedBookingId = booking_id;
+      if (!resolvedBookingId) {
+        const isPickup = (booking_type || '').toLowerCase() === 'pick up';
+        const bookingPayload: any = {
+          booking_type,
+          status: "Pending",
+          total_amount: total,
+          shop_id,
+          service_id: selectedService,
+          customer_id,
+          estimated_weight_kg: estimatedWeightKg,
+        };
+        if (isPickup) {
+          bookingPayload.pickup_date = selectedDate;
+        } else {
+          bookingPayload.booking_date = selectedDate;
+        }
+        const bookingRes = await api.post(API_ENDPOINTS.BOOKINGS.BASE, bookingPayload);
+        resolvedBookingId = bookingRes.data.booking_id;
       }
-
-      console.log('📤 Booking Payload:', bookingPayload);
-
-      const bookingRes = await api.post(API_ENDPOINTS.BOOKINGS.BASE, bookingPayload);
-
-      const booking_id = bookingRes.data.booking_id;
 
       // Keep payment vocabulary aligned with backend ('paid' | 'pending').
       const paymentStatuses = paymentStatus === 'paid' ? 'paid' : 'pending';
-  await api.post(API_ENDPOINTS.PAYMENTS.BASE, {
-        booking_id,
-        customer_id,
-        shop_id,
-        service_id: selectedService,
-        payment_method: payment,
-        amount: Number(total),
-        status: paymentStatuses,
-        paymongo_payment_id: paymongoPaymentId || null,
-        payment_intent_id: paymentIntentId || null,
-      });
+      if (paymentRecordId) {
+        await api.put(`${API_ENDPOINTS.PAYMENTS.BASE}/${paymentRecordId}/status`, {
+          status: paymentStatuses,
+        });
+      } else {
+        await api.post(API_ENDPOINTS.PAYMENTS.BASE, {
+          booking_id: resolvedBookingId,
+          customer_id,
+          shop_id,
+          service_id: selectedService,
+          payment_method: payment,
+          amount: Number(total),
+          status: paymentStatuses,
+          paymongo_payment_id: paymongoPaymentId || null,
+          payment_intent_id: paymentIntentId || null,
+        });
+      }
 
       // If Pick up, create delivery record
       if ((booking_type || '').toLowerCase() === 'pick up') {
@@ -141,7 +200,7 @@ export default function ConfirmationScreen({ route }: { route: ConfirmationRoute
             delivery_address: customerAddress, // Same as pickup_address for pickup type
             delivery_time: null,
             status: 'pending',
-            booking_id,
+            booking_id: resolvedBookingId,
             customer_id,
             shop_id,
             service_id: selectedService,
@@ -155,13 +214,13 @@ export default function ConfirmationScreen({ route }: { route: ConfirmationRoute
       // Avoid sending a duplicate notification from the client here to prevent redundant entries/pushes.
       
 
-      const finalReceiptNumber = `ELB-${String(booking_id).padStart(5, '0')}`;
       const nextReceiptData: RootStackParamList['BookingReceipt'] = {
-        booking_id,
-        receiptNumber: finalReceiptNumber,
+        booking_id: resolvedBookingId,
+        receiptNumber: `ELB-${String(resolvedBookingId).padStart(5, '0')}`,
         booking_type,
         serviceName,
         servicePrice: Number(servicePrice || 0),
+        estimatedWeightKg,
         selectedDate,
         payment,
         pickUpFee,
@@ -176,6 +235,7 @@ export default function ConfirmationScreen({ route }: { route: ConfirmationRoute
       };
 
       setBookingLocked(true);
+      isFinalizingRef.current = true;
       navigation.replace('BookingReceipt', nextReceiptData);
     } catch (err: any) {
       console.error("Booking error:", err.response?.data || err);
@@ -198,6 +258,15 @@ export default function ConfirmationScreen({ route }: { route: ConfirmationRoute
           style={styles.backButton} 
           onPress={() => {
             if (bookingLocked) return;
+            if (paymentConfirmed) {
+              showAlert(
+                'Payment Complete',
+                'Your GCash payment is confirmed. Tap Complete Booking to finish and secure your booking.',
+                undefined,
+                'info'
+              );
+              return;
+            }
             navigation.goBack();
           }}
           activeOpacity={0.7}
@@ -284,14 +353,16 @@ export default function ConfirmationScreen({ route }: { route: ConfirmationRoute
           )}
 
           <View style={styles.actionRow}>
-            <TouchableOpacity
-              style={[styles.cancelBtn, { opacity: loading || bookingLocked ? 0.7 : 1 }]}
-              disabled={loading || bookingLocked}
-              onPress={() => setShowCancelModal(true)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.cancelBtnText}>Cancel</Text>
-            </TouchableOpacity>
+            {!paymentConfirmed && (
+              <TouchableOpacity
+                style={[styles.cancelBtn, { opacity: loading || bookingLocked ? 0.7 : 1 }]}
+                disabled={loading || bookingLocked}
+                onPress={() => setShowCancelModal(true)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+            )}
 
             <TouchableOpacity
               style={[styles.confirmBtn, { opacity: loading || bookingLocked ? 0.7 : 1, flex: 1 }]}
@@ -320,7 +391,7 @@ export default function ConfirmationScreen({ route }: { route: ConfirmationRoute
           </View>
         </View>
       </ScrollView>
-        {showCancelModal && (
+        {showCancelModal && !paymentConfirmed && (
           <View style={styles.modalOverlay}>
             <View style={styles.modalContainer}>
               <View style={styles.modalIconContainerWarning}>

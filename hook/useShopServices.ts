@@ -9,6 +9,8 @@ interface Service {
   quantity: number;
   description?: string;
   price: number;
+  max_kg?: number | null;
+  price_tiers?: Array<{ max_kg: number; price: number }> | string | null;
   package?: string;
   status?: string;
 }

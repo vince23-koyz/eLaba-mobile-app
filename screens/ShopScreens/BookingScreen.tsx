@@ -21,6 +21,11 @@ import LoadingOverlay from '../../components/LoadingOverlay';
 import { useAlert } from '../../context/AlertContext';
 import { isServiceAvailableForBooking } from '../../utils/serviceAvailability';
 import { isShopOpenForBookings } from '../../utils/shopAvailability';
+import {
+  getServiceMaxKg,
+  getServicePriceForWeight,
+  getServicePriceTiers,
+} from '../../utils/servicePricing';
 
 
 type BookingServiceNavProp = NativeStackNavigationProp<RootStackParamList, 'BookingService'>;
@@ -30,6 +35,8 @@ type Service = {
   service_id: number;
   offers: string;
   price: number;
+  max_kg?: number | string | null;
+  price_tiers?: Array<{ max_kg: number; price: number }> | string | null;
   description?: string;
   status?: string | number;
 };
@@ -52,12 +59,15 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
   const [deliveryAddress, setDeliveryAddress] = useState<string>('');
   const [customerAddress, setCustomerAddress] = useState<string>('');
   const [customerNameDisplay, setCustomerNameDisplay] = useState<string>('');
+  const [customerPhone, setCustomerPhone] = useState<string>('');
   const [customerId, setCustomerId] = useState<number | null>(null);
   // Inline GCash WebView states
   const [showGCashWebView, setShowGCashWebView] = useState<boolean>(false);
   const [gcashRedirectUrl, setGcashRedirectUrl] = useState<string | null>(null);
   const [gcashPaymentIntentId, setGcashPaymentIntentId] = useState<string | null>(null);
   const [gcashPaymongoPaymentId, setGcashPaymongoPaymentId] = useState<string | null>(null);
+  const [gcashBookingId, setGcashBookingId] = useState<number | null>(null);
+  const [gcashPaymentRecordId, setGcashPaymentRecordId] = useState<number | null>(null);
   const [webViewError, setWebViewError] = useState<string | null>(null);
   const [isCheckingStatus, setIsCheckingStatus] = useState<boolean>(false);
   const detailOpacity = useRef(new Animated.Value(0)).current;
@@ -91,6 +101,7 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
           customerIdValue,
           customerNameValue,
           customerLastNameValue,
+          customerPhoneValue,
           customerAddressValue,
           customerStreetValue,
           customerZoneValue,
@@ -100,6 +111,7 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
           'customerId',
           'customerName',
           'customerLastName',
+          'customerPhone',
           'customerAddress',
           'customerStreet',
           'customerZone',
@@ -124,6 +136,7 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
 
         let resolvedName = fallbackName || 'Customer';
         let resolvedAddress = fallbackAddress;
+        let resolvedPhone = customerPhoneValue[1] || '';
 
         if (storedCustomerId) {
           try {
@@ -145,6 +158,9 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
               resolvedName = fullNameFromApi;
               setCustomerNameDisplay(resolvedName);
             }
+            if (customer.phone_number) {
+              resolvedPhone = String(customer.phone_number);
+            }
             if (fullAddressFromApi) {
               resolvedAddress = fullAddressFromApi;
             }
@@ -154,6 +170,7 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
         }
 
         setCustomerNameDisplay(resolvedName || 'Customer');
+        setCustomerPhone(resolvedPhone);
         setCustomerAddress(resolvedAddress);
         if (resolvedAddress) {
           setPickupAddress(resolvedAddress);
@@ -168,8 +185,9 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
   }, []);
 
   const selectedServiceData = availableServices.find((s: Service) => s.service_id === selectedService);
+  const selectedServiceMaxKg = getServiceMaxKg(selectedServiceData);
   const servicePrice = selectedServiceData && isServiceAvailableForBooking(selectedServiceData)
-    ? Number(selectedServiceData.price || 0)
+    ? getServicePriceForWeight(selectedServiceData, selectedKilo)
     : 0;
 
   useEffect(() => {
@@ -243,21 +261,93 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
     if (payment === 'gcash') {
       try {
         setLoading(true);
-        // Load customer info from storage (fallback defaults like in GCashPaymentScreen)
-        const name = (await AsyncStorage.getItem('customerName')) || 'Customer';
-        const lastName = (await AsyncStorage.getItem('customerLastName')) || '';
-        const email = (await AsyncStorage.getItem('customerEmail')) || 'customer@elaba.com';
-        const phone = (await AsyncStorage.getItem('customerPhone')) || '09123456789';
-        const customerInfo = { name: `${name} ${lastName}`.trim(), email, phone };
+        const [storedName, storedLastName, email, storedPhone] = await AsyncStorage.multiGet([
+          'customerName',
+          'customerLastName',
+          'customerEmail',
+          'customerPhone',
+        ]);
+        const name = customerNameDisplay && customerNameDisplay !== 'Customer'
+          ? customerNameDisplay
+          : [storedName[1], storedLastName[1]].filter(Boolean).join(' ').trim();
+        const phone = customerPhone || storedPhone[1] || '';
+        if (!name || !phone) {
+          showAlert(
+            'Incomplete Customer Information',
+            'Please update your customer profile with your name and mobile number before paying with GCash.',
+            undefined,
+            'warning'
+          );
+          return;
+        }
+        const customerInfo = { name, email: email[1] || 'customer@elaba.com', phone };
+
+        let reusableBookingId = gcashBookingId;
+        if (gcashPaymentIntentId) {
+          const previousStatus = await paymongoService.checkPaymentStatus(gcashPaymentIntentId);
+          if (previousStatus === 'succeeded') {
+            const details = await paymongoService.getPaymentStatusDetails(gcashPaymentIntentId);
+            navigateToConfirmation(
+              'paid',
+              gcashPaymongoPaymentId || details.paymongoPaymentId || null,
+              gcashPaymentIntentId,
+              gcashBookingId,
+              gcashPaymentRecordId
+            );
+            return;
+          }
+          if (previousStatus !== 'canceled') {
+            showAlert('Payment Pending', 'Your previous GCash checkout is still processing. Please wait for it to finish before starting another payment.', undefined, 'info');
+            return;
+          }
+          const cleanedUp = await cleanupFailedGCashBooking();
+          if (!cleanedUp) {
+            showAlert('Payment Pending', 'The previous GCash checkout could not be safely closed yet. Please wait and try again.', undefined, 'info');
+            return;
+          }
+          reusableBookingId = null;
+        }
+
+        let bookingId = reusableBookingId;
+        if (!bookingId) {
+          const bookingPayload: Record<string, unknown> = {
+            booking_type,
+            status: 'payment_pending',
+            total_amount: total,
+            shop_id,
+            service_id: selectedService,
+            customer_id: customerId,
+            estimated_weight_kg: selectedKilo,
+          };
+          if (booking_type.toLowerCase() === 'pick up') {
+            bookingPayload.pickup_date = selectedDate.toISOString().split('T')[0];
+          } else {
+            bookingPayload.booking_date = selectedDate.toISOString().split('T')[0];
+          }
+          const bookingResponse = await api.post(API_ENDPOINTS.BOOKINGS.BASE, bookingPayload);
+          bookingId = Number(bookingResponse.data.booking_id);
+          if (!Number.isInteger(bookingId) || bookingId <= 0) {
+            throw new Error('Could not create a booking before starting GCash payment.');
+          }
+          setGcashBookingId(bookingId);
+        }
 
         const description = `eLaba - ${shop_name ? `${shop_name} - ` : ''}${service?.offers || 'Service'} (${booking_type})`;
-        const result = await paymongoService.createGCashPayment(
-          total,
-          description,
-          customerInfo
-        );
+        let result;
+        try {
+          result = await paymongoService.createGCashPayment(
+            total,
+            description,
+            customerInfo,
+            bookingId
+          );
+        } catch (paymentError) {
+          await cleanupFailedGCashBooking(bookingId);
+          throw paymentError;
+        }
         setGcashPaymentIntentId(result.paymentIntentId);
         setGcashPaymongoPaymentId(result.paymongoPaymentId || null);
+        setGcashPaymentRecordId(result.paymentRecordId || null);
         setGcashRedirectUrl(result.redirectUrl);
 
         if (result.redirectUrl) {
@@ -269,8 +359,15 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
           setIsCheckingStatus(false);
           if (status === 'succeeded') {
             const details = await paymongoService.getPaymentStatusDetails(result.paymentIntentId);
-            navigateToConfirmation('paid', result.paymongoPaymentId || details.paymongoPaymentId || null, result.paymentIntentId);
+            navigateToConfirmation(
+              'paid',
+              result.paymongoPaymentId || details.paymongoPaymentId || null,
+              result.paymentIntentId,
+              bookingId,
+              result.paymentRecordId
+            );
           } else if (status === 'canceled') {
+            await cleanupFailedGCashBooking(bookingId);
             showAlert('Payment Canceled', 'Your payment was canceled.', undefined, 'warning');
           } else {
             showAlert('Payment Pending', 'Payment is still processing, please try again.', undefined, 'info');
@@ -288,7 +385,8 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
         booking_type,
         selectedService,
         serviceName: service?.offers || "",
-        servicePrice: service?.price || 0,
+        servicePrice,
+        estimatedWeightKg: selectedKilo,
         selectedDate: selectedDate.toISOString().split("T")[0],
         payment,
         pickUpFee,
@@ -303,7 +401,13 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
     }
   };
 
-  const navigateToConfirmation = (paymentStatus: 'paid' | 'unpaid' = 'paid', paymongoPaymentId?: string | null, paymentIntentId?: string | null) => {
+  const navigateToConfirmation = (
+    paymentStatus: 'paid' | 'unpaid' = 'paid',
+    paymongoPaymentId?: string | null,
+    paymentIntentId?: string | null,
+    bookingId?: number | null,
+    paymentRecordId?: number | null
+  ) => {
     const service = availableServices.find((s: Service) => s.service_id === selectedService);
     navigation.reset({
       index: 0,
@@ -315,7 +419,8 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
             booking_type,
             selectedService,
             serviceName: service?.offers || '',
-            servicePrice: service?.price || 0,
+            servicePrice,
+            estimatedWeightKg: selectedKilo,
             selectedDate: selectedDate?.toISOString().split('T')[0],
             payment: 'gcash',
             pickUpFee,
@@ -326,10 +431,57 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
             paymentStatus,
             paymongoPaymentId: paymongoPaymentId || gcashPaymongoPaymentId || undefined,
             paymentIntentId: paymentIntentId || gcashPaymentIntentId || undefined,
+            booking_id: bookingId || gcashBookingId || undefined,
+            paymentRecordId: paymentRecordId || gcashPaymentRecordId || undefined,
           },
         },
       ],
     });
+  };
+
+  const cleanupFailedGCashBooking = async (bookingId = gcashBookingId) => {
+    if (!bookingId || !customerId) return false;
+    try {
+      const response = await api.post(API_ENDPOINTS.PAYMENTS.GCASH.CLEANUP(bookingId), {
+        customer_id: customerId,
+      });
+      if (response.data?.status === 'failed' && response.data?.deleted) {
+        setGcashBookingId(null);
+        setGcashPaymentIntentId(null);
+        setGcashPaymongoPaymentId(null);
+        setGcashPaymentRecordId(null);
+      }
+      return response.data?.deleted === true;
+    } catch (error: any) {
+      console.warn('Unable to clean up failed GCash booking:', error.response?.data || error.message);
+      return false;
+    }
+  };
+
+  const handleCloseGCashWebView = async () => {
+    if (gcashPaymentIntentId) {
+      try {
+        const status = await paymongoService.checkPaymentStatus(gcashPaymentIntentId);
+        if (status === 'succeeded') {
+          setShowGCashWebView(false);
+          const details = await paymongoService.getPaymentStatusDetails(gcashPaymentIntentId);
+          navigateToConfirmation(
+            'paid',
+            gcashPaymongoPaymentId || details.paymongoPaymentId || null,
+            gcashPaymentIntentId,
+            gcashBookingId,
+            gcashPaymentRecordId
+          );
+          return;
+        }
+        if (status === 'canceled') {
+          await cleanupFailedGCashBooking();
+        }
+      } catch (error: any) {
+        console.warn('Unable to verify GCash payment before closing checkout:', error.message);
+      }
+    }
+    setShowGCashWebView(false);
   };
 
   const handleWebViewNav = async (navState: any) => {
@@ -346,6 +498,7 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
             const details = await paymongoService.getPaymentStatusDetails(gcashPaymentIntentId);
             navigateToConfirmation('paid', gcashPaymongoPaymentId || details.paymongoPaymentId || null, gcashPaymentIntentId);
           } else if (status === 'canceled') {
+            await cleanupFailedGCashBooking();
             showAlert('Payment Canceled', 'Your payment was canceled.', undefined, 'warning');
           } else {
             showAlert('Payment Pending', 'Payment verification is still in progress.', undefined, 'info');
@@ -359,6 +512,7 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
       }
     } else if (url.startsWith('https://example.com/cancel') || url.includes('cancel')) {
       setShowGCashWebView(false);
+      await cleanupFailedGCashBooking();
       showAlert('Payment Canceled', 'You cancelled the payment.', undefined, 'warning');
     }
   };
@@ -462,6 +616,9 @@ useFocusEffect(
                 <Text style={styles.customerNameValue}>
                   {customerNameDisplay || 'Customer'}
                 </Text>
+                {!!customerPhone && (
+                  <Text style={styles.customerAddressValue}>Phone: {customerPhone}</Text>
+                )}
                 <Text style={styles.customerAddressValue}>
                   {customerAddress || 'Address not available'}
                 </Text>
@@ -483,6 +640,7 @@ useFocusEffect(
           renderItem={({ item }) => {
             const serviceEnabled = isServiceAvailableForBooking(item);
             const isSelected = selectedService === item.service_id;
+            const priceTiers = getServicePriceTiers(item);
             return (
               <View>
                 <TouchableOpacity 
@@ -503,7 +661,11 @@ useFocusEffect(
                     <Text style={[styles.serviceText, !serviceEnabled && styles.disabledServiceText]}>{item.offers}</Text>
                     {!serviceEnabled && <Text style={styles.disabledBadge}>Unavailable</Text>}
                   </View>
-                  <Text style={[styles.servicePrice, !serviceEnabled && styles.disabledServiceText]}>₱{item.price}</Text>
+                  <Text style={[styles.servicePrice, !serviceEnabled && styles.disabledServiceText]}>
+                    {getServicePriceTiers(item).length
+                      ? `₱${getServicePriceTiers(item)[0].price}`
+                      : `₱${item.price}`}
+                  </Text>
                 </TouchableOpacity>
 
                 {serviceEnabled && isSelected && (
@@ -526,6 +688,48 @@ useFocusEffect(
                     <Text style={styles.descriptionText}>
                       {item.description || 'No description available.'}
                     </Text>
+                    {priceTiers.length > 0 && (
+                      <View style={styles.tierPrices}>
+                        <View style={styles.tierPricesHeader}>
+                          <Text style={styles.tierPricesTitle}>Service pricing</Text>
+                          <Text style={styles.tierPricesSubtitle}>Based on weight</Text>
+                        </View>
+                        {priceTiers.map((tier, tierIndex) => {
+                          const previousMax = tierIndex > 0 ? Number(priceTiers[tierIndex - 1].max_kg) : 0;
+                          const isSelectedTier = selectedKilo > previousMax && selectedKilo <= Number(tier.max_kg);
+                          const weightLabel = tierIndex === 0
+                            ? `${tier.max_kg} kg & below`
+                            : `${tier.max_kg} kg`;
+
+                          return (
+                            <View
+                              key={`${item.service_id}-tier-${tier.max_kg}`}
+                              style={[
+                                styles.tierPriceRow,
+                                isSelectedTier && styles.selectedTierPriceRow,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.tierPriceWeight,
+                                  isSelectedTier && styles.selectedTierPriceText,
+                                ]}
+                              >
+                                {weightLabel}
+                              </Text>
+                              <Text
+                                style={[
+                                  styles.tierPriceAmount,
+                                  isSelectedTier && styles.selectedTierPriceText,
+                                ]}
+                              >
+                                ₱{Number(tier.price).toFixed(2)}
+                              </Text>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    )}
                     <View style={styles.kiloSelector}>
                       <Text style={styles.kiloLabel}>Weight:</Text>
                       <TouchableOpacity
@@ -547,10 +751,10 @@ useFocusEffect(
                         accessibilityRole="button"
                         style={[
                           styles.kiloButton,
-                          selectedKilo === 9 && styles.kiloButtonDisabled,
+                          selectedKilo >= selectedServiceMaxKg && styles.kiloButtonDisabled,
                         ]}
-                        onPress={() => setSelectedKilo((currentKilo) => Math.min(9, currentKilo + 1))}
-                        disabled={selectedKilo === 9}
+                        onPress={() => setSelectedKilo((currentKilo) => Math.min(selectedServiceMaxKg, currentKilo + 1))}
+                        disabled={selectedKilo >= selectedServiceMaxKg}
                       >
                         <Text style={styles.kiloButtonText}>+</Text>
                       </TouchableOpacity>
@@ -642,7 +846,7 @@ useFocusEffect(
       <Modal
         visible={showGCashWebView}
         animationType="slide"
-        onRequestClose={() => setShowGCashWebView(false)}
+        onRequestClose={handleCloseGCashWebView}
       >
         <SafeAreaView style={{ flex: 1, backgroundColor: '#fff' }}>
           {gcashRedirectUrl ? (
@@ -675,7 +879,9 @@ useFocusEffect(
       <View style={styles.footer}>
         <View style={styles.footerDetailsContainer}>
           <View style={styles.priceRow}>
-            <Text style={styles.priceLabel}>Service</Text>
+            <Text style={styles.priceLabel}>
+              Service{selectedServiceData ? ` (${selectedKilo} kg)` : ''}
+            </Text>
             <Text style={styles.priceValue}>₱{servicePrice}</Text>
           </View>
           {booking_type === 'Pick up' && (
@@ -851,6 +1057,34 @@ const styles = StyleSheet.create({
     color: '#007bff',
   },
   descriptionText: { fontSize: 15, color: "#555", lineHeight: 20 },
+  tierPrices: {
+    marginTop: 14,
+    padding: 12,
+    backgroundColor: '#ffffff',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#dbeafe',
+  },
+  tierPricesHeader: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  tierPricesTitle: { color: '#1e3a8a', fontSize: 14, fontWeight: '700' },
+  tierPricesSubtitle: { color: '#64748b', fontSize: 11, fontWeight: '500' },
+  tierPriceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    borderRadius: 8,
+  },
+  selectedTierPriceRow: { backgroundColor: '#eff6ff' },
+  tierPriceWeight: { color: '#475569', fontSize: 13, fontWeight: '500' },
+  tierPriceAmount: { color: '#1e293b', fontSize: 14, fontWeight: '700' },
+  selectedTierPriceText: { color: '#1d4ed8' },
   kiloSelector: {
     flexDirection: 'row',
     alignItems: 'center',
