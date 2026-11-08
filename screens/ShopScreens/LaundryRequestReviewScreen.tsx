@@ -36,7 +36,6 @@ type CustomerProfile = {
 type RequestAttempt = {
   idempotencyKey: string;
   bookingId?: number;
-  paymentMethod?: PaymentMethod;
   requestPayload?: PickupRequestDetails;
 };
 
@@ -45,13 +44,7 @@ type PickupRequestDetails = {
   delivery_address: string;
 };
 
-type PaymentMethod = 'cod' | 'online';
-
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-function isValidPaymentMethod(method: unknown, bookingType: string): method is PaymentMethod {
-  return bookingType === 'Pick up' && (method === 'cod' || method === 'online');
-}
 
 function toPositiveInteger(value: unknown): number | null {
   const parsedValue = typeof value === 'number' ? value : Number(value);
@@ -101,8 +94,6 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
   const [profileAddressError, setProfileAddressError] = useState('');
   const [selectedServiceId, setSelectedServiceId] = useState<number | null>(null);
   const [pickupAddress, setPickupAddress] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | null>(null);
-  const [paymentMethodLocked, setPaymentMethodLocked] = useState(false);
   const [attemptLoaded, setAttemptLoaded] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -230,7 +221,6 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
   useEffect(() => {
     let active = true;
     setAttemptLoaded(false);
-    setPaymentMethodLocked(false);
 
     const loadPreviousAttempt = async () => {
       try {
@@ -259,25 +249,6 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
           return;
         }
 
-        if (
-          booking_type === 'Pick up' &&
-          attempt.paymentMethod &&
-          !isValidPaymentMethod(attempt.paymentMethod, booking_type)
-        ) {
-          await AsyncStorage.removeItem(attemptStorageKey);
-          return;
-        }
-
-        if (
-          active &&
-          booking_type === 'Pick up' &&
-          isValidPaymentMethod(attempt.paymentMethod, booking_type)
-        ) {
-          setPaymentMethod(attempt.paymentMethod);
-          setPaymentMethodLocked(true);
-        } else if (active) {
-          setPaymentMethodLocked(false);
-        }
         if (active && attempt.requestPayload) {
           setPickupAddress(
             attempt.requestPayload.pickup_address || attempt.requestPayload.delivery_address,
@@ -309,11 +280,6 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
       setErrorMessage('Please select a laundry service before submitting your request.');
       return;
     }
-    if (booking_type === 'Pick up' && !isValidPaymentMethod(paymentMethod, booking_type)) {
-      setErrorMessage('Please choose a payment method before submitting your request.');
-      return;
-    }
-
     const pickupDetails = booking_type === 'Pick up'
       ? {
           pickup_address: pickupAddress.trim(),
@@ -338,27 +304,12 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
           if (Number.isSafeInteger(attempt.bookingId) && Number(attempt.bookingId) > 0) {
             attempt = null;
           }
-          if (
-            booking_type === 'Pick up' &&
-            attempt?.paymentMethod &&
-            !isValidPaymentMethod(attempt.paymentMethod, booking_type)
-          ) {
-            attempt = null;
-          }
           const previousPickupDetails = attempt?.requestPayload
             ? {
                 pickup_address: attempt.requestPayload.pickup_address,
                 delivery_address: attempt.requestPayload.delivery_address,
               }
             : null;
-          if (
-            booking_type === 'Pick up' &&
-            attempt?.paymentMethod &&
-            attempt.paymentMethod !== paymentMethod
-          ) {
-            setErrorMessage('The payment method is locked for this retry. Start a new request to choose a different method.');
-            return;
-          }
           if (attempt && JSON.stringify(previousPickupDetails) !== JSON.stringify(pickupDetails || null)) {
             attempt = null;
           }
@@ -370,11 +321,6 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
       if (!attempt || !UUID_PATTERN.test(attempt.idempotencyKey)) {
         attempt = { idempotencyKey: createIdempotencyKey() };
       }
-      if (booking_type === 'Pick up') {
-        attempt.paymentMethod = paymentMethod || undefined;
-      } else {
-        delete attempt.paymentMethod;
-      }
       attempt.requestPayload = pickupDetails;
       await AsyncStorage.setItem(attemptStorageKey, JSON.stringify(attempt));
 
@@ -383,7 +329,6 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
           booking_type,
           shop_id,
           service_id: serviceId,
-          ...(booking_type === 'Pick up' ? { payment_method: paymentMethod ?? undefined } : {}),
           ...pickupDetails,
         },
         attempt.idempotencyKey,
@@ -477,9 +422,7 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
       ? 'Add the pickup and delivery address to continue.'
       : !hasValidSelectedService
         ? 'Select a service to continue.'
-        : booking_type === 'Pick up' && !paymentMethod
-          ? 'Select a payment method to continue.'
-          : null;
+        : null;
   const bannerOpacity = scrollY.interpolate({
     inputRange: [0, 150],
     outputRange: [1, 0],
@@ -682,53 +625,9 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
                   </TouchableOpacity>
                 );
               })}
-            </View> 
+            </View>
           )}
         </View>
-
-        {booking_type === 'Pick up' && (
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Payment</Text>
-            <View style={styles.serviceOptions}>
-              {([
-                {
-                  key: 'cod' as const,
-                  title: 'Cash on Delivery',
-                  description: 'Pay when your laundry is delivered.',
-                },
-                {
-                  key: 'online' as const,
-                  title: 'Online Payment',
-                  description: 'Pay via GCash; the shop will confirm receipt.',
-                },
-              ]).map(method => {
-                const isSelected = paymentMethod === method.key;
-                return (
-                  <TouchableOpacity
-                    key={method.key}
-                    style={[styles.serviceOption, isSelected && styles.serviceOptionSelected]}
-                    onPress={() => {
-                      if (paymentMethodLocked) return;
-                      setPaymentMethod(method.key);
-                      setErrorMessage('');
-                    }}
-                    disabled={createdBookingId !== null || isSubmitting || !attemptLoaded || paymentMethodLocked}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: isSelected, disabled: paymentMethodLocked }}
-                  >
-                    <View style={styles.serviceOptionCopy}>
-                      <Text style={styles.serviceOptionName}>{method.title}</Text>
-                      <Text style={styles.serviceOptionDescription}>{method.description}</Text>
-                    </View>
-                    <View style={[styles.radioOuter, isSelected && styles.radioOuterSelected]}>
-                      {isSelected ? <View style={styles.radioInner} /> : null}
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-        )}
 
         {errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
 
@@ -781,7 +680,6 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
                 profileLoading ||
                 servicesLoading ||
                 !hasValidSelectedService ||
-                (booking_type === 'Pick up' && !paymentMethod) ||
                 (booking_type === 'Pick up' && !pickupAddress.trim()))
                 ? styles.disabledButton
                 : null,
@@ -793,7 +691,6 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
               profileLoading ||
               servicesLoading ||
               !hasValidSelectedService ||
-              (booking_type === 'Pick up' && !paymentMethod) ||
               (booking_type === 'Pick up' && !pickupAddress.trim())
             }
             activeOpacity={0.85}

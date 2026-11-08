@@ -3,6 +3,8 @@
 import {
   api,
   API_ENDPOINTS,
+  createLaundryRequestGCashPaymentRequest,
+  verifyLaundryRequestGCashPaymentRequest,
   createWalkInGCashPaymentRequest,
   verifyWalkInGCashPaymentRequest,
 } from '../config/api';
@@ -40,12 +42,10 @@ class PayMongoService {
     bookingId: number,
     amount: number,
     description: string,
-    customerInfo: { name: string; email: string; phone: string },
   ) {
     const response = await createWalkInGCashPaymentRequest(bookingId, {
       amount,
       description,
-      customerInfo,
     });
     if (!response.data?.success) {
       throw new Error(response.data?.message || 'Failed to create GCash payment.');
@@ -55,6 +55,29 @@ class PayMongoService {
 
   async verifyWalkInGCashPayment(bookingId: number) {
     const response = await verifyWalkInGCashPaymentRequest(bookingId);
+    if (!response.data?.success) {
+      throw new Error(response.data?.message || 'Unable to verify GCash payment.');
+    }
+    return response.data as {
+      status: 'paid' | 'processing' | 'failed';
+      payment_method: string;
+      payment_status: string;
+    };
+  }
+
+  async createPickupGCashPayment(bookingId: number, amount: number, description: string) {
+    const response = await createLaundryRequestGCashPaymentRequest(bookingId, {
+      amount,
+      description,
+    });
+    if (!response.data?.success) {
+      throw new Error(response.data?.message || 'Failed to create GCash payment.');
+    }
+    return response.data.data;
+  }
+
+  async verifyPickupGCashPayment(bookingId: number) {
+    const response = await verifyLaundryRequestGCashPaymentRequest(bookingId);
     if (!response.data?.success) {
       throw new Error(response.data?.message || 'Unable to verify GCash payment.');
     }

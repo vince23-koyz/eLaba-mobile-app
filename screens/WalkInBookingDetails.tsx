@@ -105,6 +105,7 @@ const WalkInBookingDetails: React.FC<Props> = ({ route, navigation }) => {
       .includes((order?.price_confirmation_status || '').toLowerCase()),
   );
   const paymentStatus = String(order?.payment_status || '').toLowerCase();
+  const isWalkInRequest = String(order?.booking_type || '').trim().toLowerCase() === 'walk in';
   const canSelectPaymentMethod = !paymentStatus || ['pending', 'failed', 'cancelled'].includes(paymentStatus);
 
   const getStatusMessage = (key: string) => {
@@ -340,7 +341,9 @@ const WalkInBookingDetails: React.FC<Props> = ({ route, navigation }) => {
   };
 
   const handleSelectPaymentMethod = async (paymentMethod: 'cash' | 'online') => {
-    if (!order || savingPaymentMethod || !hasConfirmedTotal) return;
+    if (!order || !isWalkInRequest || savingPaymentMethod || !hasConfirmedTotal) {
+      return;
+    }
     if (
       paymentMethod === 'online' &&
       order.payment_method === 'gcash' &&
@@ -402,15 +405,6 @@ const WalkInBookingDetails: React.FC<Props> = ({ route, navigation }) => {
 
   const handleStartGcashPayment = async () => {
     if (!order || startingGcashPayment || !hasConfirmedTotal) return;
-    if (!userData.customerName?.trim() || !userData.customerEmail?.trim() || !userData.customerPhone?.trim()) {
-      showAlert(
-        'Customer information needed',
-        'Please make sure your name, email, and phone number are saved in your profile before paying with GCash.',
-        undefined,
-        'warning',
-      );
-      return;
-    }
 
     setStartingGcashPayment(true);
     try {
@@ -419,11 +413,6 @@ const WalkInBookingDetails: React.FC<Props> = ({ route, navigation }) => {
         order.booking_id,
         amount,
         `eLaba - ${order.shop_name} - Laundry service (Walk in)`,
-        {
-          name: `${userData.customerName} ${userData.customerLastName || ''}`.trim(),
-          email: userData.customerEmail,
-          phone: userData.customerPhone,
-        },
       );
       setOrder(previous => previous
         ? { ...previous, payment_method: 'gcash', payment_status: 'pending' }
@@ -548,7 +537,7 @@ const WalkInBookingDetails: React.FC<Props> = ({ route, navigation }) => {
         {status !== 'cancelled' && hasConfirmedTotal && order.payment_method ? (
           <View style={styles.row}><Text style={styles.label}>Payment</Text><Text style={styles.value}>{getPaymentMethodLabel(order.payment_method)} {order.payment_status ? `(${order.payment_status})` : ''}</Text></View>
         ) : null}
-        {status !== 'cancelled' && hasConfirmedTotal && canSelectPaymentMethod && (
+        {isWalkInRequest && status !== 'cancelled' && hasConfirmedTotal && canSelectPaymentMethod && (
           <View style={styles.paymentMethodSection}>
             <Text style={styles.paymentMethodTitle}>
               {order.payment_method ? 'Change payment method' : 'Choose payment method'}
@@ -630,19 +619,6 @@ const WalkInBookingDetails: React.FC<Props> = ({ route, navigation }) => {
         onRequestClose={verifyGcashCheckout}
       >
         <SafeAreaView style={styles.gcashModal}>
-          <View style={styles.gcashModalHeader}>
-            <TouchableOpacity
-              style={styles.gcashCloseButton}
-              onPress={verifyGcashCheckout}
-              disabled={verifyingGcashPayment}
-              accessibilityRole="button"
-              accessibilityLabel="Verify payment and close checkout"
-            >
-              <Text style={styles.gcashCloseText}>Close</Text>
-            </TouchableOpacity>
-            <Text style={styles.gcashModalTitle}>GCash via PayMongo</Text>
-            <View style={styles.gcashHeaderSpacer} />
-          </View>
           {gcashCheckout ? (
             <WebView
               source={{ uri: gcashCheckout.redirectUrl }}
@@ -791,11 +767,6 @@ const styles = StyleSheet.create({
   paymentProviderDescription: { color: '#64748b', fontSize: 12, marginTop: 3 },
   paymentProviderChevron: { color: '#1d4ed8', fontSize: 24, lineHeight: 26 },
   gcashModal: { flex: 1, backgroundColor: '#fff' },
-  gcashModalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 12, paddingHorizontal: 16, backgroundColor: '#2d79d1' },
-  gcashCloseButton: { width: 52, paddingVertical: 6 },
-  gcashCloseText: { color: '#fff', fontWeight: '700' },
-  gcashModalTitle: { flex: 1, color: '#fff', fontWeight: '700', fontSize: 16, textAlign: 'center' },
-  gcashHeaderSpacer: { width: 52 },
   gcashLoading: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' },
   gcashLoadingText: { marginTop: 8, color: '#334155' },
   gcashVerificationOverlay: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(15, 23, 42, 0.72)' },

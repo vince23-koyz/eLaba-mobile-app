@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Image, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Image, Modal, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/Navigator';
-import { api, API_ENDPOINTS } from '../config/api';
+import { api, API_ENDPOINTS, selectLaundryRequestPaymentMethod } from '../config/api';
 import { useAlert } from '../context/AlertContext';
+import paymongoService from '../services/paymongoService';
+import { WebView } from 'react-native-webview';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'DeliveryBookingDetails'>;
 
@@ -17,6 +19,9 @@ type Booking = {
   total_amount: number | null;
   shop_name: string;
   service_name?: string;
+  price_confirmation_status?: string | null;
+  payment_method?: string;
+  payment_status?: string;
 };
 
 const steps = [
@@ -57,6 +62,11 @@ const DeliveryBookingDetails: React.FC<Props> = ({ route, navigation }) => {
   const { showAlert } = useAlert();
   const [booking, setBooking] = useState<Booking | null>(null);
   const [loading, setLoading] = useState(true);
+  const [startingPayment, setStartingPayment] = useState(false);
+  const [verifyingPayment, setVerifyingPayment] = useState(false);
+  const [savingPaymentMethod, setSavingPaymentMethod] = useState(false);
+  const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
+  const isVerifyingPayment = useRef(false);
 
   const fetchDetails = useCallback(async (silent = false) => {
     try {
@@ -77,7 +87,9 @@ const DeliveryBookingDetails: React.FC<Props> = ({ route, navigation }) => {
         );
       }
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, [bookingId, showAlert]);
 
@@ -89,6 +101,153 @@ const DeliveryBookingDetails: React.FC<Props> = ({ route, navigation }) => {
 
   const status = normalizeStatus(booking?.delivery_status);
   const activeStep = steps.findIndex(step => step.key === status);
+  const paymentMethod = String(booking?.payment_method || '').toLowerCase();
+  const paymentStatus = String(booking?.payment_status || '').toLowerCase();
+  const hasConfirmedTotal = Boolean(
+    booking?.total_amount != null &&
+    Number.isFinite(Number(booking.total_amount)) &&
+    Number(booking.total_amount) > 0 &&
+    ['confirmed', 'awaiting_customer', 'accepted', 'declined']
+      .includes(String(booking.price_confirmation_status || '').toLowerCase()),
+  );
+  const canPayOnline = hasConfirmedTotal &&
+    status === 'delivered' &&
+    ['online', 'gcash'].includes(paymentMethod) &&
+    !['paid', 'success', 'succeeded', 'completed'].includes(paymentStatus) &&
+    !['cancelled', 'canceled', 'declined', 'rejected']
+      .includes(String(booking?.booking_status || '').toLowerCase());
+  const hasActiveGcashCheckout = paymentMethod === 'gcash' && paymentStatus === 'pending';
+  const canSelectPaymentMethod = hasConfirmedTotal &&
+    status === 'delivered' &&
+    !['paid', 'success', 'succeeded', 'completed'].includes(paymentStatus) &&
+    !hasActiveGcashCheckout &&
+    !['cancelled', 'canceled', 'declined', 'rejected']
+      .includes(String(booking?.booking_status || '').toLowerCase());
+
+  const selectPaymentMethod = async (method: 'cash' | 'online') => {
+    if (!booking || !canSelectPaymentMethod || savingPaymentMethod) {
+      return;
+    }
+    setSavingPaymentMethod(true);
+    try {
+      await selectLaundryRequestPaymentMethod(booking.booking_id, method);
+      await fetchDetails(true);
+      showAlert(
+        'Payment method saved',
+        method === 'cash'
+          ? 'Cash selected. The shop will confirm payment after receiving the cash.'
+          : 'Online payment selected. You can now pay with GCash.',
+        undefined,
+        'success',
+      );
+    } catch (error: any) {
+      showAlert(
+        'Unable to select payment method',
+        error?.response?.data?.message || error?.message || 'Please try again.',
+        undefined,
+        'error',
+      );
+    } finally {
+      setSavingPaymentMethod(false);
+    }
+  };
+
+  const verifyGcashPayment = async () => {
+    if (!booking || isVerifyingPayment.current) {
+      return;
+    }
+    isVerifyingPayment.current = true;
+    setVerifyingPayment(true);
+    try {
+      const result = await paymongoService.verifyPickupGCashPayment(booking.booking_id);
+      setCheckoutUrl(null);
+      await fetchDetails(true);
+      if (result.status === 'paid') {
+        showAlert('Payment successful', 'PayMongo confirmed your GCash payment.', undefined, 'success');
+      } else if (result.status === 'failed') {
+        showAlert('Payment not completed', 'The payment was canceled or unsuccessful. You can try again.', undefined, 'warning');
+      } else {
+        showAlert('Payment processing', 'PayMongo is still processing the payment. Check back shortly.', undefined, 'info');
+      }
+    } catch (error: any) {
+      showAlert(
+        'Unable to verify payment',
+        error?.response?.data?.message || error?.message || 'Please try again.',
+        undefined,
+        'error',
+      );
+    } finally {
+      isVerifyingPayment.current = false;
+      setVerifyingPayment(false);
+    }
+  };
+
+  const closeCheckout = () => {
+    setCheckoutUrl(null);
+    if (!isVerifyingPayment.current) {
+      verifyGcashPayment();
+    }
+  };
+
+  const startGcashPayment = async () => {
+    if (!booking || !canPayOnline || startingPayment) {
+      return;
+    }
+    setStartingPayment(true);
+    try {
+      const result = await paymongoService.createPickupGCashPayment(
+        booking.booking_id,
+        Number(booking.total_amount),
+        `eLaba - ${booking.shop_name} - Laundry service (Pickup & Delivery)`,
+      );
+      if (result.status === 'paid') {
+        await fetchDetails(true);
+        showAlert('Payment successful', 'PayMongo confirmed your GCash payment.', undefined, 'success');
+        return;
+      }
+      if (!result.paymentIntentId) {
+        throw new Error('PayMongo did not return a checkout reference.');
+      }
+      if (result.redirectUrl) {
+        setCheckoutUrl(result.redirectUrl);
+        return;
+      }
+
+      const providerStatus = await paymongoService.pollPaymentStatus(result.paymentIntentId);
+      if (providerStatus === 'succeeded' || providerStatus === 'canceled') {
+        const verification = await paymongoService.verifyPickupGCashPayment(booking.booking_id);
+        await fetchDetails(true);
+        if (verification.status === 'paid') {
+          showAlert('Payment successful', 'PayMongo confirmed your GCash payment.', undefined, 'success');
+        } else if (verification.status === 'failed') {
+          showAlert('Payment not completed', 'The payment was canceled or unsuccessful. You can try again.', undefined, 'warning');
+        } else {
+          showAlert('Payment processing', 'PayMongo is still processing the payment. Check back shortly.', undefined, 'info');
+        }
+      } else {
+        showAlert('Payment processing', 'The GCash payment is still processing. Please check again shortly.', undefined, 'info');
+      }
+    } catch (error: any) {
+      showAlert(
+        'Unable to start GCash payment',
+        error?.response?.data?.message || error?.message || 'Please try again.',
+        undefined,
+        'error',
+      );
+    } finally {
+      setStartingPayment(false);
+    }
+  };
+
+  const handleCheckoutNavigation = (url: string) => {
+    const path = url.split('?')[0].replace(/\/+$/, '').toLowerCase();
+    if (path.endsWith('/api/payments/gcash/checkout/success')) {
+      verifyGcashPayment();
+    } else if (path.endsWith('/api/payments/gcash/checkout/cancel')) {
+      verifyGcashPayment();
+    }
+  };
+
   const statusMessage = status === 'cancelled'
     ? 'This pickup was cancelled. No delivery will take place.'
     : status === 'ready_for_delivery'
@@ -161,9 +320,119 @@ const DeliveryBookingDetails: React.FC<Props> = ({ route, navigation }) => {
               label="Final amount"
               value={booking.total_amount == null ? 'Awaiting final amount confirmation' : `₱${Number(booking.total_amount).toFixed(2)}`}
             />
+            {hasConfirmedTotal && booking.payment_method ? (
+              <>
+                <Detail
+                  label="Payment"
+                  value={paymentMethod === 'cod' || paymentMethod === 'cash'
+                    ? paymentStatus === 'paid'
+                      ? 'Cash on delivery (Paid)'
+                      : status === 'delivered'
+                        ? 'Cash on delivery — awaiting shop confirmation'
+                        : 'Cash on delivery — pay upon delivery'
+                    : `${paymentMethod === 'gcash' ? 'GCash via PayMongo' : 'Online Payment'}${paymentStatus ? ` (${paymentStatus})` : ''}`}
+                />
+                {canPayOnline ? (
+                  <TouchableOpacity
+                    style={[styles.paymentButton, startingPayment && styles.paymentButtonDisabled]}
+                    onPress={startGcashPayment}
+                    disabled={startingPayment}
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: startingPayment }}
+                  >
+                    {startingPayment ? (
+                      <ActivityIndicator size="small" color="#fff" />
+                    ) : (
+                      <Text style={styles.paymentButtonText}>Pay online with GCash</Text>
+                    )}
+                  </TouchableOpacity>
+                ) : null}
+                {paymentStatus === 'paid' ? (
+                  <Text style={styles.paymentSuccess}>Payment received.</Text>
+                ) : null}
+              </>
+            ) : null}
+            {canSelectPaymentMethod ? (
+              <View style={styles.paymentMethodSection}>
+                <Text style={styles.paymentMethodTitle}>
+                  {booking.payment_method ? 'Change payment method' : 'Choose payment method'}
+                </Text>
+                <TouchableOpacity
+                  style={[
+                    styles.paymentMethodButton,
+                    ['cod', 'cash'].includes(paymentMethod) && styles.paymentMethodButtonSelected,
+                    savingPaymentMethod && styles.paymentButtonDisabled,
+                  ]}
+                  onPress={() => selectPaymentMethod('cash')}
+                  disabled={savingPaymentMethod}
+                  accessibilityRole="radio"
+                  accessibilityState={{
+                    selected: ['cod', 'cash'].includes(paymentMethod),
+                    disabled: savingPaymentMethod,
+                  }}
+                >
+                  <Text style={styles.paymentMethodButtonTitle}>Cash on Delivery (COD)</Text>
+                  <Text style={styles.paymentMethodDescription}>Pay the shop in cash upon delivery.</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.paymentMethodButton,
+                    ['online', 'gcash'].includes(paymentMethod) && styles.paymentMethodButtonSelected,
+                    savingPaymentMethod && styles.paymentButtonDisabled,
+                  ]}
+                  onPress={() => selectPaymentMethod('online')}
+                  disabled={savingPaymentMethod}
+                  accessibilityRole="radio"
+                  accessibilityState={{
+                    selected: ['online', 'gcash'].includes(paymentMethod),
+                    disabled: savingPaymentMethod,
+                  }}
+                >
+                  <Text style={styles.paymentMethodButtonTitle}>Online Payment</Text>
+                  <Text style={styles.paymentMethodDescription}>Pay the confirmed total with GCash.</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
+            {!hasConfirmedTotal ? (
+              <Text style={styles.paymentHint}>Payment options will appear after the shop confirms the total and delivers your laundry.</Text>
+            ) : status !== 'delivered' && paymentStatus !== 'paid' ? (
+              <Text style={styles.paymentHint}>Payment options will be available after your laundry is delivered.</Text>
+            ) : null}
           </View>
         </ScrollView>
       )}
+      <Modal
+        visible={checkoutUrl !== null}
+        animationType="slide"
+        onRequestClose={closeCheckout}
+      >
+        <SafeAreaView style={styles.checkoutModal}>
+          <View style={styles.checkoutHeader}>
+            <TouchableOpacity onPress={closeCheckout} disabled={verifyingPayment}>
+              <Text style={styles.checkoutCloseText}>Close</Text>
+            </TouchableOpacity>
+          </View>
+          {checkoutUrl ? (
+            <WebView
+              source={{ uri: checkoutUrl }}
+              onNavigationStateChange={navigationState => handleCheckoutNavigation(navigationState.url || '')}
+              startInLoadingState
+              renderLoading={() => (
+                <View style={styles.checkoutLoading}>
+                  <ActivityIndicator size="large" color="#137cbd" />
+                  <Text style={styles.checkoutLoadingText}>Loading GCash checkout…</Text>
+                </View>
+              )}
+            />
+          ) : null}
+          {verifyingPayment ? (
+            <View style={styles.verificationOverlay}>
+              <ActivityIndicator size="large" color="#fff" />
+              <Text style={styles.verificationText}>Verifying payment…</Text>
+            </View>
+          ) : null}
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -196,6 +465,24 @@ const styles = StyleSheet.create({
   stepLabel: { marginTop: 7, color: '#94a3b8', fontSize: 11, fontWeight: '600', textAlign: 'center' },
   activeLabel: { color: '#1e293b' },
   message: { marginTop: 16, padding: 12, borderRadius: 10, backgroundColor: '#f0f9ff', color: '#0369a1', textAlign: 'center' },
+  paymentButton: { marginTop: 14, minHeight: 48, borderRadius: 10, backgroundColor: '#2d79d1', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+  paymentButtonDisabled: { opacity: 0.65 },
+  paymentButtonText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  paymentSuccess: { marginTop: 12, color: '#15803d', fontWeight: '700' },
+  paymentMethodSection: { marginTop: 16, borderTopWidth: 1, borderTopColor: '#e2e8f0', paddingTop: 14 },
+  paymentMethodTitle: { color: '#1e293b', fontSize: 15, fontWeight: '700', marginBottom: 10 },
+  paymentMethodButton: { marginTop: 8, minHeight: 66, borderRadius: 10, borderWidth: 1, borderColor: '#cbd5e1', padding: 12, justifyContent: 'center' },
+  paymentMethodButtonSelected: { borderColor: '#2d79d1', backgroundColor: '#eff6ff' },
+  paymentMethodButtonTitle: { color: '#1e293b', fontSize: 14, fontWeight: '700' },
+  paymentMethodDescription: { marginTop: 4, color: '#64748b', fontSize: 12 },
+  paymentHint: { marginTop: 12, color: '#64748b', fontSize: 13, lineHeight: 19 },
+  checkoutModal: { flex: 1, backgroundColor: '#fff' },
+  checkoutHeader: { height: 44, alignItems: 'flex-end', justifyContent: 'center', paddingHorizontal: 16 },
+  checkoutCloseText: { color: '#137cbd', fontSize: 15, fontWeight: '700' },
+  checkoutLoading: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' },
+  checkoutLoadingText: { marginTop: 8, color: '#334155' },
+  verificationOverlay: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(15, 23, 42, 0.75)' },
+  verificationText: { marginTop: 10, color: '#fff', fontWeight: '600' },
   detailRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', paddingVertical: 9, gap: 12 },
   label: { color: '#64748b', fontSize: 12, flex: 1 },
   value: { color: '#1e293b', fontWeight: '600', textAlign: 'right', flex: 2 },

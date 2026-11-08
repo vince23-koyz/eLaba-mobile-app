@@ -84,7 +84,6 @@ async function withCustomerAccessToken(sendRequest) {
  *   booking_type: string,
  *   shop_id: number,
  *   service_id: number,
- *   payment_method?: 'cod' | 'online',
  *   pickup_address?: string,
  *   delivery_address?: string
  * }} request
@@ -105,12 +104,6 @@ export async function createLaundryRequest(request, idempotencyKey) {
   if (!Number.isSafeInteger(parsedServiceId) || parsedServiceId <= 0) {
     throw new Error('Please select a valid laundry service before submitting your request.');
   }
-  if (
-    booking_type === 'Pick up' &&
-    !['cod', 'online'].includes(String(payment_method || '').toLowerCase())
-  ) {
-    throw new Error('Please choose a valid payment method for this pickup request before submitting.');
-  }
   if (booking_type === 'Walk in' && payment_method != null) {
     throw new Error('Choose a payment method from the booking progress screen after the shop confirms the total.');
   }
@@ -122,7 +115,6 @@ export async function createLaundryRequest(request, idempotencyKey) {
       booking_type,
       shop_id,
       service_id: parsedServiceId,
-      ...(booking_type === 'Pick up' ? { payment_method } : {}),
       ...(booking_type === 'Pick up'
         ? { pickup_address, delivery_address }
         : {}),
@@ -136,7 +128,7 @@ export async function createLaundryRequest(request, idempotencyKey) {
   ));
 }
 
-export async function selectWalkInPaymentMethod(bookingId, paymentMethod) {
+export async function selectLaundryRequestPaymentMethod(bookingId, paymentMethod) {
   const parsedBookingId = typeof bookingId === 'number' ? bookingId : Number(bookingId);
   if (!Number.isSafeInteger(parsedBookingId) || parsedBookingId <= 0) {
     throw new Error('A valid booking ID is required to select a payment method.');
@@ -152,6 +144,8 @@ export async function selectWalkInPaymentMethod(bookingId, paymentMethod) {
   ));
 }
 
+export const selectWalkInPaymentMethod = selectLaundryRequestPaymentMethod;
+
 export async function createWalkInGCashPaymentRequest(bookingId, payload) {
   const parsedBookingId = typeof bookingId === 'number' ? bookingId : Number(bookingId);
   if (!Number.isSafeInteger(parsedBookingId) || parsedBookingId <= 0) {
@@ -162,7 +156,7 @@ export async function createWalkInGCashPaymentRequest(bookingId, payload) {
   }
 
   return withCustomerAccessToken(token => api.post(
-    API_ENDPOINTS.PAYMENTS.GCASH.WALK_IN_CREATE(parsedBookingId),
+    API_ENDPOINTS.PAYMENTS.GCASH.LAUNDRY_REQUEST_CREATE(parsedBookingId),
     payload,
     { headers: { Authorization: 'Bearer ' + token } },
   ));
@@ -175,11 +169,14 @@ export async function verifyWalkInGCashPaymentRequest(bookingId) {
   }
 
   return withCustomerAccessToken(token => api.post(
-    API_ENDPOINTS.PAYMENTS.GCASH.WALK_IN_VERIFY(parsedBookingId),
+    API_ENDPOINTS.PAYMENTS.GCASH.LAUNDRY_REQUEST_VERIFY(parsedBookingId),
     {},
     { headers: { Authorization: 'Bearer ' + token } },
   ));
 }
+
+export const createLaundryRequestGCashPaymentRequest = createWalkInGCashPaymentRequest;
+export const verifyLaundryRequestGCashPaymentRequest = verifyWalkInGCashPaymentRequest;
 
 export async function respondToLaundryPriceConfirmation(bookingId, action) {
   const parsedBookingId = typeof bookingId === 'number' ? bookingId : Number(bookingId);
@@ -245,6 +242,8 @@ export const API_ENDPOINTS = {
       CLEANUP: (bookingId) => `/payments/gcash/cleanup/${bookingId}`,
       WALK_IN_CREATE: (bookingId) => `/payments/gcash/walk-in/${bookingId}/create`,
       WALK_IN_VERIFY: (bookingId) => `/payments/gcash/walk-in/${bookingId}/verify`,
+      LAUNDRY_REQUEST_CREATE: (bookingId) => `/payments/gcash/laundry-request/${bookingId}/create`,
+      LAUNDRY_REQUEST_VERIFY: (bookingId) => `/payments/gcash/laundry-request/${bookingId}/verify`,
     },
     REFUND_STATUS: (bookingId, customerId) => `/payments/refunds/booking/${bookingId}/status?customer_id=${customerId}`,
   },
