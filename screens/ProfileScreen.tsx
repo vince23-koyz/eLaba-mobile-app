@@ -105,6 +105,8 @@ export default function ProfileScreen() {
         'customerZone',
         'customerBarangay',
         'customerCity',
+        'customerAuthToken',
+        'customerRefreshToken',
         'fcmToken',
         'isLoggedIn',
       ]);

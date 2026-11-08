@@ -9,6 +9,7 @@ class SocketService {
   private lifecycleHandlersAttached = false;
   private receiveMessageHandlers = new Set<(message: any) => void>();
   private messageUnsentHandlers = new Set<(payload: any) => void>();
+  private messageEditedHandlers = new Set<(payload: any) => void>();
   private shopStatusUpdatedHandlers = new Set<(event: { shopId: string | number; status?: string }) => void>();
 
   private constructor() {}
@@ -194,6 +195,28 @@ class SocketService {
     this.socket.off('messageUnsent');
   }
 
+  onMessageEdited(callback: (payload: any) => void) {
+    if (this.socket) {
+      this.messageEditedHandlers.add(callback);
+      this.socket.on('messageEdited', callback);
+    }
+  }
+
+  offMessageEdited(callback?: (payload: any) => void) {
+    if (!this.socket) {
+      return;
+    }
+
+    if (callback) {
+      this.messageEditedHandlers.delete(callback);
+      this.socket.off('messageEdited', callback);
+      return;
+    }
+
+    this.messageEditedHandlers.clear();
+    this.socket.off('messageEdited');
+  }
+
   private buildConversationId(shopId: string, senderId: string, senderType: 'customer' | 'admin', receiverId: string) {
     const customerId = senderType === 'customer' ? senderId : receiverId;
     const adminId = senderType === 'admin' ? senderId : receiverId;
@@ -286,19 +309,6 @@ class SocketService {
   offShopStatusUpdated(callback: (event: { shopId: string | number; status?: string }) => void) {
     this.shopStatusUpdatedHandlers.delete(callback);
     this.socket?.off('publicShopStatusUpdated', callback);
-  }
-
-  onRescheduleReviewed(callback: (payload: { bookingId?: number; booking_id?: number; status?: 'Approved' | 'Rejected' }) => void) {
-    if (this.socket) {
-      console.log('👂 Setting up rescheduleReviewed listener');
-      this.socket.on('rescheduleReviewed', callback);
-    }
-  }
-
-  offRescheduleReviewed() {
-    if (this.socket) {
-      this.socket.off('rescheduleReviewed');
-    }
   }
 
   // Delivery events

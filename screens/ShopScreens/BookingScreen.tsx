@@ -8,7 +8,6 @@ import {
   Platform
 } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
-import { Calendar } from 'react-native-calendars';
 import { RouteProp, useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../../navigation/Navigator';
@@ -50,11 +49,13 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
 
   const [selectedService, setSelectedService] = useState<number | null>(null);
   const [selectedKilo, setSelectedKilo] = useState(1);
-  const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+  // Keep a request date for the existing API; customers no longer choose an appointment date.
+  const [selectedDate] = useState<Date>(() => new Date());
   const [payment, setPayment] = useState<PaymentMethod | null>(null);
   const [loading, setLoading] = useState(false);
 
   const availableServices = Array.isArray(services) ? services : [];
+  const isPickupBooking = booking_type.toLowerCase() === 'pick up';
   const [pickupAddress, setPickupAddress] = useState<string>('');
   const [deliveryAddress, setDeliveryAddress] = useState<string>('');
   const [customerAddress, setCustomerAddress] = useState<string>('');
@@ -72,27 +73,6 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
   const [isCheckingStatus, setIsCheckingStatus] = useState<boolean>(false);
   const detailOpacity = useRef(new Animated.Value(0)).current;
   const detailTranslateY = useRef(new Animated.Value(8)).current;
-
-  const fullyBookedDates = ['2025-08-30', '2025-09-02'];
-  const markedDates = fullyBookedDates.reduce((acc, date) => {
-    acc[date] = {
-      selected: true,
-      selectedColor: 'red',
-      disabled: true, 
-      disableTouchEvent: true
-    };
-    return acc;
-  }, {} as any);
-
-  if (selectedDate) {
-    const selectedDateString = typeof selectedDate === "string"
-      ? selectedDate
-      : selectedDate.toISOString().split("T")[0];
-    markedDates[selectedDateString] = {
-      selected: true,
-      selectedColor: '#007bff'
-    };
-  }
 
   useEffect(() => {
     const fetchCustomerProfile = async () => {
@@ -204,16 +184,16 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
         useNativeDriver: true,
       }),
     ]).start();
-  }, [selectedService, selectedServiceData]);
+  }, [detailOpacity, detailTranslateY, selectedService, selectedServiceData]);
 
   const pickUpFee = booking_type.toLowerCase() === 'pick up' ? 40 : 0;
   const total = servicePrice + pickUpFee;
   
   const goToConfirmation = async () => {
-    if (!selectedService || !selectedDate || !payment || !customerId) {
+    if (!selectedService || !payment || !customerId) {
       showAlert(
         'Incomplete Details',
-        'Please select a service, date, and payment method, and make sure you are logged in.',
+        'Please select a service and payment method, and make sure you are logged in.',
         undefined,
         'warning'
       );
@@ -246,7 +226,7 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
     }
 
     // Validate pickup/delivery details when booking type is Pick up
-    if (booking_type.toLowerCase() === 'pick up') {
+    if (isPickupBooking) {
       const resolvedAddress = customerAddress || pickupAddress || deliveryAddress;
       if (!resolvedAddress) {
         showAlert('Missing Address', 'Customer address is not available for this pickup booking.', undefined, 'warning');
@@ -517,23 +497,14 @@ export default function BookingScreen({ route }: { route: BookingServiceRoutePro
     }
   };
 
-  if (!services || services.length === 0) {
-    return (
-      <View style={{ flex:1, justifyContent:'center', alignItems:'center' }}>
-        <ActivityIndicator size="large" color="#007bff" />
-        <Text style={{ marginTop: 10 }}>Loading services...</Text>
-      </View>
-    );
-  }
-
   // Back button handler
 useFocusEffect(
   useCallback(() => {
     const backAction = () => {
-      if (selectedService || selectedDate || payment) {
+      if (selectedService || payment) {
         showAlert(
-          'Cancel Booking?',
-          'You have already selected some details. Are you sure you want to cancel this booking?',
+          'Cancel Laundry Request?',
+          'You have already selected some details. Are you sure you want to leave this request?',
           [
             { text: 'No', style: 'cancel' },
             { text: 'Yes', style: 'destructive', onPress: () => navigation.goBack(), primary: true },
@@ -548,8 +519,18 @@ useFocusEffect(
     const backHandler = BackHandler.addEventListener("hardwareBackPress", backAction);
 
     return () => backHandler.remove(); // cleanup kapag nag-blur yung screen
-  }, [navigation, selectedService, selectedDate, payment])
+  }, [navigation, selectedService, payment, showAlert])
 );
+
+  if (!services || services.length === 0) {
+    return (
+      <View style={{ flex:1, justifyContent:'center', alignItems:'center' }}>
+        <ActivityIndicator size="large" color="#007bff" />
+        <Text style={{ marginTop: 10 }}>Loading services...</Text>
+      </View>
+    );
+  }
+
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: "#f9f9f9" }}>
       {/* Header */}
@@ -562,10 +543,10 @@ useFocusEffect(
       <TouchableOpacity 
         style={styles.backButton} 
         onPress={() => {
-          if (selectedService || selectedDate || payment) {
+          if (selectedService || payment) {
             showAlert(
-              'Cancel Booking?',
-              'You have already selected some details. Are you sure you want to cancel this booking?',
+              'Cancel Laundry Request?',
+              'You have already selected some details. Are you sure you want to leave this request?',
               [
                 { text: 'No', style: 'cancel' },
                 { text: 'Yes', style: 'destructive', onPress: () => navigation.goBack(), primary: true },
@@ -580,15 +561,15 @@ useFocusEffect(
         <Image source={require('../../assets/img/icon/back.png')} style={styles.backIcon} />
       </TouchableOpacity>
 
-        <Text style={styles.headerTitle}>Booking a Service</Text>
+        <Text style={styles.headerTitle}>Laundry Request</Text>
       </LinearGradient>
 
       {/* Content */}
       <ScrollView contentContainerStyle={{ paddingBottom: 120, paddingHorizontal: 20 }}>
-        {/* Booking type */}
+        {/* Selected service type */}
         <View style={styles.bookingTypeRow}>
           <Text style={styles.subHeader}>
-            Booking Type: <Text style={styles.highlight}>{booking_type}</Text>
+            Service type: <Text style={styles.highlight}>{isPickupBooking ? 'Pickup & delivery' : 'Walk-in'}</Text>
           </Text>
           <Image
             source={
@@ -602,220 +583,210 @@ useFocusEffect(
 
         <View style={styles.divider} />
 
-          {/* Pickup/Delivery Info (only for Pick up) */}
-          {booking_type.toLowerCase() === 'pick up' && (
-            <View style={{ marginBottom: 16 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
-                <Image
-                  source={require('../../assets/img/icon/pickup.png')}
-                  style={{ width: 22, height: 22, resizeMode: 'contain', marginRight: 10 }}
-                />
-                <Text style={styles.sectionTitle}>Customer info</Text>
+          <View style={{ marginBottom: 16 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
+              <Image
+                source={require('../../assets/img/icon/pickup.png')}
+                style={{ width: 22, height: 22, resizeMode: 'contain', marginRight: 10 }}
+              />
+              <Text style={styles.sectionTitle}>Customer information</Text>
+            </View>
+            <View style={styles.customerAddressCard}>
+              <Text style={styles.customerNameValue}>
+                {customerNameDisplay || 'Customer'}
+              </Text>
+              {!!customerPhone && (
+                <Text style={styles.customerAddressValue}>Phone: {customerPhone}</Text>
+              )}
+              <Text style={styles.customerAddressValue}>
+                {customerAddress || 'Address not available'}
+              </Text>
+              <TouchableOpacity onPress={() => navigation.navigate('MyProfile')}>
+                <Text style={styles.editCustomerInfo}>Edit customer information</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
+            <Image
+              source={require('../../assets/img/icon/laundry.png')}
+              style={{ width: 22, height: 22, resizeMode: 'contain', marginRight: 10 }}
+            />
+            <Text style={styles.sectionTitle}>Choose a laundry service</Text>
+          </View>
+          <FlatList
+            data={availableServices}
+            scrollEnabled={false}
+            keyExtractor={(item) => item.service_id.toString()}
+            renderItem={({ item }) => {
+              const serviceEnabled = isServiceAvailableForBooking(item);
+              const isSelected = selectedService === item.service_id;
+              const priceTiers = getServicePriceTiers(item);
+              return (
+                <View>
+                  <TouchableOpacity
+                    style={[
+                      styles.serviceCard,
+                      isSelected && styles.selectedCard,
+                      !serviceEnabled && styles.disabledServiceCard,
+                    ]}
+                    onPress={() => {
+                      if (!serviceEnabled) return;
+                      setSelectedService(prev => prev === item.service_id ? null : item.service_id);
+                      setSelectedKilo(1);
+                    }}
+                    disabled={!serviceEnabled}
+                    activeOpacity={serviceEnabled ? 0.9 : 1}
+                  >
+                    <View style={styles.serviceRow}>
+                      <Text style={[styles.serviceText, !serviceEnabled && styles.disabledServiceText]}>{item.offers}</Text>
+                      {!serviceEnabled && <Text style={styles.disabledBadge}>Unavailable</Text>}
+                    </View>
+                    <Text style={[styles.servicePrice, !serviceEnabled && styles.disabledServiceText]}>
+                      From ₱{getServicePriceTiers(item).length
+                        ? getServicePriceTiers(item)[0].price
+                        : item.price}
+                    </Text>
+                  </TouchableOpacity>
+
+                  {serviceEnabled && isSelected && (
+                    <Animated.View
+                      style={[
+                        styles.serviceDetailsPanel,
+                        {
+                          opacity: detailOpacity,
+                          transform: [{ translateY: detailTranslateY }],
+                        },
+                      ]}
+                    >
+                      <View style={styles.detailHeaderRow}>
+                        <Image
+                          source={require('../../assets/img/icon/info.png')}
+                          style={styles.detailIcon}
+                        />
+                        <Text style={styles.detailTitle}>Service Details</Text>
+                      </View>
+                      <Text style={styles.descriptionText}>
+                        {item.description || 'No description available.'}
+                      </Text>
+                      {priceTiers.length > 0 && (
+                        <View style={styles.tierPrices}>
+                          <View style={styles.tierPricesHeader}>
+                            <Text style={styles.tierPricesTitle}>Estimated pricing</Text>
+                            <Text style={styles.tierPricesSubtitle}>Based on estimated weight</Text>
+                          </View>
+                          {priceTiers.map((tier, tierIndex) => {
+                            const previousMax = tierIndex > 0 ? Number(priceTiers[tierIndex - 1].max_kg) : 0;
+                            const isSelectedTier = selectedKilo > previousMax && selectedKilo <= Number(tier.max_kg);
+                            const weightLabel = tierIndex === 0
+                              ? `${tier.max_kg} kg & below`
+                              : `${tier.max_kg} kg`;
+
+                            return (
+                              <View
+                                key={`${item.service_id}-tier-${tier.max_kg}`}
+                                style={[
+                                  styles.tierPriceRow,
+                                  isSelectedTier && styles.selectedTierPriceRow,
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.tierPriceWeight,
+                                    isSelectedTier && styles.selectedTierPriceText,
+                                  ]}
+                                >
+                                  {weightLabel}
+                                </Text>
+                                <Text
+                                  style={[
+                                    styles.tierPriceAmount,
+                                    isSelectedTier && styles.selectedTierPriceText,
+                                  ]}
+                                >
+                                  ₱{Number(tier.price).toFixed(2)}
+                                </Text>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      )}
+                      <View style={styles.kiloSelector}>
+                        <Text style={styles.kiloLabel}>Estimated weight:</Text>
+                        <TouchableOpacity
+                          accessibilityLabel="Decrease estimated weight"
+                          accessibilityRole="button"
+                          style={[
+                            styles.kiloButton,
+                            selectedKilo === 1 && styles.kiloButtonDisabled,
+                          ]}
+                          onPress={() => setSelectedKilo((currentKilo) => Math.max(1, currentKilo - 1))}
+                          disabled={selectedKilo === 1}
+                        >
+                          <Text style={styles.kiloButtonText}>−</Text>
+                        </TouchableOpacity>
+                        <Text style={styles.kiloValue}>{selectedKilo}</Text>
+                        <Text style={styles.kiloUnit}>Kilo</Text>
+                        <TouchableOpacity
+                          accessibilityLabel="Increase estimated weight"
+                          accessibilityRole="button"
+                          style={[
+                            styles.kiloButton,
+                            selectedKilo >= selectedServiceMaxKg && styles.kiloButtonDisabled,
+                          ]}
+                          onPress={() => setSelectedKilo((currentKilo) => Math.min(selectedServiceMaxKg, currentKilo + 1))}
+                          disabled={selectedKilo >= selectedServiceMaxKg}
+                        >
+                          <Text style={styles.kiloButtonText}>+</Text>
+                        </TouchableOpacity>
+                      </View>
+                      <Text style={styles.priceEstimateHint}>
+                        The shop will weigh your laundry and confirm the final price before payment.
+                      </Text>
+                    </Animated.View>
+                  )}
+                </View>
+              );
+            }}
+          />
+
+          {isPickupBooking ? (
+            <View style={styles.estimateCard}>
+              <Text style={styles.sectionTitle}>Estimated pickup & delivery</Text>
+              <View style={styles.estimateRow}>
+                <Text style={styles.estimateLabel}>Pickup time</Text>
+                <Text style={styles.estimateValue}>To be confirmed by the shop</Text>
               </View>
-              <View style={styles.customerAddressCard}>
-                <Text style={styles.customerNameValue}>
-                  {customerNameDisplay || 'Customer'}
-                </Text>
-                {!!customerPhone && (
-                  <Text style={styles.customerAddressValue}>Phone: {customerPhone}</Text>
-                )}
-                <Text style={styles.customerAddressValue}>
-                  {customerAddress || 'Address not available'}
-                </Text>
+              <View style={styles.estimateRow}>
+                <Text style={styles.estimateLabel}>Delivery time</Text>
+                <Text style={styles.estimateValue}>To be estimated after weighing</Text>
               </View>
+              <Text style={styles.priceEstimateHint}>
+                These are estimates, not appointment times. The shop will coordinate with you.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.estimateCard}>
+              <Text style={styles.estimateTitle}>No appointment required</Text>
+              <Text style={styles.priceEstimateHint}>
+                Bring your laundry to the shop when it is open. The shop will confirm the final price after weighing.
+              </Text>
             </View>
           )}
-
-        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
-          <Image
-            source={require('../../assets/img/icon/laundry.png')}
-            style={{ width: 22, height: 22, resizeMode: 'contain', marginRight: 10 }}
-          />
-          <Text style={styles.sectionTitle}>Select a Service</Text>
-        </View>
-        <FlatList 
-          data={availableServices}
-          scrollEnabled={false}
-          keyExtractor={(item) => item.service_id.toString()}
-          renderItem={({ item }) => {
-            const serviceEnabled = isServiceAvailableForBooking(item);
-            const isSelected = selectedService === item.service_id;
-            const priceTiers = getServicePriceTiers(item);
-            return (
-              <View>
-                <TouchableOpacity 
-                  style={[
-                    styles.serviceCard,
-                    isSelected && styles.selectedCard,
-                    !serviceEnabled && styles.disabledServiceCard,
-                  ]}
-                  onPress={() => {
-                    if (!serviceEnabled) return;
-                    setSelectedService(prev => prev === item.service_id ? null : item.service_id);
-                    setSelectedKilo(1);
-                  }}
-                  disabled={!serviceEnabled}
-                  activeOpacity={serviceEnabled ? 0.9 : 1}
-                >
-                  <View style={styles.serviceRow}>
-                    <Text style={[styles.serviceText, !serviceEnabled && styles.disabledServiceText]}>{item.offers}</Text>
-                    {!serviceEnabled && <Text style={styles.disabledBadge}>Unavailable</Text>}
-                  </View>
-                  <Text style={[styles.servicePrice, !serviceEnabled && styles.disabledServiceText]}>
-                    {getServicePriceTiers(item).length
-                      ? `₱${getServicePriceTiers(item)[0].price}`
-                      : `₱${item.price}`}
-                  </Text>
-                </TouchableOpacity>
-
-                {serviceEnabled && isSelected && (
-                  <Animated.View
-                    style={[
-                      styles.serviceDetailsPanel,
-                      {
-                        opacity: detailOpacity,
-                        transform: [{ translateY: detailTranslateY }],
-                      },
-                    ]}
-                  >
-                    <View style={styles.detailHeaderRow}>
-                      <Image
-                        source={require('../../assets/img/icon/info.png')}
-                        style={styles.detailIcon}
-                      />
-                      <Text style={styles.detailTitle}>Service Details</Text>
-                    </View>
-                    <Text style={styles.descriptionText}>
-                      {item.description || 'No description available.'}
-                    </Text>
-                    {priceTiers.length > 0 && (
-                      <View style={styles.tierPrices}>
-                        <View style={styles.tierPricesHeader}>
-                          <Text style={styles.tierPricesTitle}>Service pricing</Text>
-                          <Text style={styles.tierPricesSubtitle}>Based on weight</Text>
-                        </View>
-                        {priceTiers.map((tier, tierIndex) => {
-                          const previousMax = tierIndex > 0 ? Number(priceTiers[tierIndex - 1].max_kg) : 0;
-                          const isSelectedTier = selectedKilo > previousMax && selectedKilo <= Number(tier.max_kg);
-                          const weightLabel = tierIndex === 0
-                            ? `${tier.max_kg} kg & below`
-                            : `${tier.max_kg} kg`;
-
-                          return (
-                            <View
-                              key={`${item.service_id}-tier-${tier.max_kg}`}
-                              style={[
-                                styles.tierPriceRow,
-                                isSelectedTier && styles.selectedTierPriceRow,
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.tierPriceWeight,
-                                  isSelectedTier && styles.selectedTierPriceText,
-                                ]}
-                              >
-                                {weightLabel}
-                              </Text>
-                              <Text
-                                style={[
-                                  styles.tierPriceAmount,
-                                  isSelectedTier && styles.selectedTierPriceText,
-                                ]}
-                              >
-                                ₱{Number(tier.price).toFixed(2)}
-                              </Text>
-                            </View>
-                          );
-                        })}
-                      </View>
-                    )}
-                    <View style={styles.kiloSelector}>
-                      <Text style={styles.kiloLabel}>Weight:</Text>
-                      <TouchableOpacity
-                        accessibilityLabel="Decrease weight"
-                        accessibilityRole="button"
-                        style={[
-                          styles.kiloButton,
-                          selectedKilo === 1 && styles.kiloButtonDisabled,
-                        ]}
-                        onPress={() => setSelectedKilo((currentKilo) => Math.max(1, currentKilo - 1))}
-                        disabled={selectedKilo === 1}
-                      >
-                        <Text style={styles.kiloButtonText}>−</Text>
-                      </TouchableOpacity>
-                      <Text style={styles.kiloValue}>{selectedKilo}</Text>
-                      <Text style={styles.kiloUnit}>Kilo</Text>
-                      <TouchableOpacity
-                        accessibilityLabel="Increase weight"
-                        accessibilityRole="button"
-                        style={[
-                          styles.kiloButton,
-                          selectedKilo >= selectedServiceMaxKg && styles.kiloButtonDisabled,
-                        ]}
-                        onPress={() => setSelectedKilo((currentKilo) => Math.min(selectedServiceMaxKg, currentKilo + 1))}
-                        disabled={selectedKilo >= selectedServiceMaxKg}
-                      >
-                        <Text style={styles.kiloButtonText}>+</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </Animated.View>
-                )}
-              </View>
-            );
-          }}
-        />
-
-        <View style={styles.divider} />
-
-        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
-          <Image
-            source={require('../../assets/img/icon/calendar.png')}
-            style={{ width: 22, height: 22, resizeMode: 'contain', marginRight: 10 }}
-          />
-          <Text style={styles.sectionTitle}>Set Date of Booking</Text>
-        </View>
-        <View style={styles.dateSelectionRow}>
-          <View style={styles.dateDisplay}>
-          <Text style={styles.dateText}>
-            {selectedDate ? selectedDate.toDateString() : "Select a Date"}
-          </Text>
-          </View>
-          <TouchableOpacity
-            style={styles.todayButton}
-            onPress={() => setSelectedDate(new Date())}
-          >
-            <Text style={styles.todayButtonText}>Today</Text>
-          </TouchableOpacity>
-        </View>
-        <Calendar
-          style={{backgroundColor: '#ffffff', borderColor: '#46d4e4', borderWidth: 0.8, borderRadius: 12, elevation: 5 }}
-          minDate={new Date().toISOString().split("T")[0]}
-          onDayPress={(day) => {
-            if (!fullyBookedDates.includes(day.dateString)) {
-              setSelectedDate(new Date(day.dateString));
-            }
-          }}
-          markedDates={markedDates}
-          theme={{
-            selectedDayBackgroundColor: '#007bff',
-            todayTextColor: '#1c1c1c',
-            arrowColor: '#4367c1',
-          }}
-        />      
-
-        <View style={styles.divider} />
 
         <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
           <Image 
             source={require('../../assets/img/icon/payment.png')} 
             style={{ width: 22, height: 22, resizeMode: 'contain' }} />
-          <Text style={[styles.sectionTitle, { marginLeft: 10 }]}>Select Payment</Text>
+          <Text style={[styles.sectionTitle, { marginLeft: 10 }]}>Choose how to pay</Text>
         </View>
+        <Text style={styles.priceEstimateHint}>
+          Payment is collected after the shop weighs your laundry and confirms the final price.
+        </Text>
         {/* Payment methods */}
-        {['cash', 'cod', 'gcash'].map((method) => {
-          const isCashDisabled = booking_type === 'Pick up' && method === 'cash';
-          const isCoDDisabled = booking_type === 'Walk in' && method === 'cod';
+        {['cash', 'cod'].map((method) => {
+          const isCashDisabled = isPickupBooking && method === 'cash';
+          const isCoDDisabled = !isPickupBooking && method === 'cod';
           const isDisabled = isCashDisabled || isCoDDisabled;
           
           return (
@@ -834,7 +805,7 @@ useFocusEffect(
                 payment === method && { color: "#fff" },
                 isDisabled && styles.paymentTextDisabled
               ]}>
-                {method === 'cash' ? 'Cash' : method === 'cod' ? 'CoD' : 'GCash'}
+                {method === 'cash' ? 'Cash at the shop' : 'Cash on delivery'}
                 {isDisabled && ' (Not available)'}
               </Text>
             </TouchableOpacity>
@@ -880,36 +851,37 @@ useFocusEffect(
         <View style={styles.footerDetailsContainer}>
           <View style={styles.priceRow}>
             <Text style={styles.priceLabel}>
-              Service{selectedServiceData ? ` (${selectedKilo} kg)` : ''}
+              Estimated service price{selectedServiceData ? ` (${selectedKilo} kg)` : ''}
             </Text>
             <Text style={styles.priceValue}>₱{servicePrice}</Text>
           </View>
           {booking_type === 'Pick up' && (
             <View style={styles.priceRow}>
-              <Text style={styles.priceLabel}>Pick Up Fee</Text>
+              <Text style={styles.priceLabel}>Estimated pickup fee</Text>
               <Text style={styles.priceValue}>₱{pickUpFee}</Text>
             </View>
           )}
           <View style={styles.dividerFooter} />
           <View style={styles.priceRow}>
-            <Text style={styles.totalLabel}>Total</Text>
+            <Text style={styles.totalLabel}>Estimated total</Text>
             <Text style={styles.totalValue}>₱{(() => {
               const whole = Math.floor(total);
               const cents = Math.round((total - whole) * 100);
               return `${whole}.${cents.toString().padStart(2, '0')}`;
             })()}</Text>
           </View>
+          <Text style={styles.footerEstimateHint}>Final price will be confirmed by the shop after weighing.</Text>
         </View>
 
         {/* Continue Button */}
         <TouchableOpacity 
           style={[styles.confirmBtnFooter, 
             { 
-              opacity: loading || !selectedService || !selectedDate || !payment ? 0.5 : 1,
+              opacity: loading || !selectedService || !payment ? 0.5 : 1,
             }
           ]}
           onPress={goToConfirmation}
-          disabled={loading || !selectedService || !selectedDate || !payment}
+          disabled={loading || !selectedService || !payment}
           activeOpacity={0.8}
         >
           <LinearGradient
@@ -919,7 +891,7 @@ useFocusEffect(
             style={styles.confirmBtnGradient}
           >
             <Text style={styles.confirmText}>
-              {loading ? "Processing..." : "Confirm"}
+              {loading ? "Processing..." : "Review request"}
             </Text>
           </LinearGradient>
         </TouchableOpacity>
@@ -994,6 +966,51 @@ const styles = StyleSheet.create({
     fontWeight: '400',
     color: '#475569',
     lineHeight: 21,
+  },
+  editCustomerInfo: {
+    color: '#147beaff',
+    fontSize: 13,
+    fontWeight: '700',
+    marginTop: 10,
+  },
+  estimateCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 12,
+    borderColor: '#dbeafe',
+    borderWidth: 1,
+    marginBottom: 16,
+    padding: 14,
+  },
+  estimateTitle: {
+    color: '#1e293b',
+    fontSize: 16,
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  estimateRow: {
+    alignItems: 'flex-start',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingVertical: 6,
+  },
+  estimateLabel: {
+    color: '#475569',
+    flex: 1,
+    fontSize: 14,
+  },
+  estimateValue: {
+    color: '#1e293b',
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
+    textAlign: 'right',
+  },
+  priceEstimateHint: {
+    color: '#64748b',
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 8,
   },
 
   // Service cards
@@ -1124,36 +1141,6 @@ const styles = StyleSheet.create({
     color: '#333',
     marginRight: 12,
   },
-  // Date
-  dateSelectionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 5,
-  },
-  dateDisplay: { 
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#fff", 
-    padding: 10,
-    marginBottom: 5,
-    elevation: 2,
-    borderWidth: 1,
-    borderColor: "#eee"
-  },
-  dateText: { fontSize: 16, color: "#444" },
-  todayButton: {
-    backgroundColor: '#007bff',
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-  },
-  todayButtonText: {
-    color: '#fff',
-    fontSize: 14,
-    fontWeight: '700',
-  },
   // Payment
   paymentBtn: {
     flexDirection: "row",
@@ -1229,6 +1216,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#007bff',
     fontWeight: '700',
+  },
+  footerEstimateHint: {
+    color: '#64748b',
+    fontSize: 10,
+    lineHeight: 14,
+    marginTop: 4,
   },
   confirmBtnFooter: {
     borderRadius: 15,

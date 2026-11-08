@@ -4,7 +4,6 @@ import LinearGradient from 'react-native-linear-gradient';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/Navigator';
 import { api, API_ENDPOINTS } from '../config/api';
-import { getDeliveries } from '../services/deliveryService';
 import { useAlert } from '../context/AlertContext';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'PickupBookingDetails'>;
@@ -14,8 +13,12 @@ type Booking = {
   booking_type: string;
   booking_date: string;
   pickup_date?: string;
+  created_at?: string;
+  delivery_status?: string;
+  estimated_pickup_time?: string;
+  requested_pickup_address?: string;
   booking_status: string;
-  total_amount: number;
+  total_amount: number | null;
   customer_id: number;
   shop_name: string;
   service_name?: string;
@@ -25,21 +28,13 @@ type Booking = {
 
 const isGcash = (booking: Booking) => (booking.payment_method || '').toLowerCase() === 'gcash';
 
-type Delivery = {
-  pickup_address?: string;
-  delivery_address?: string;
-  delivery_time?: string;
-  status?: string;
-};
-
 type BookingStatus = 'pending' | 'confirmed' | 'processing' | 'completed' | 'cancelled';
-type DeliveryStatus = 'pending' | 'out_for_pickup' | 'picked_up' | 'at_shop' | 'ready_for_delivery' | 'out_for_delivery' | 'delivered';
+type PickupStatus = 'pending' | 'out_for_pickup' | 'picked_up' | 'at_shop';
 
 const PickupBookingDetails: React.FC<Props> = ({ route, navigation }) => {
   const { bookingId } = route.params;
   const { showAlert } = useAlert();
   const [booking, setBooking] = useState<Booking | null>(null);
-  const [delivery, setDelivery] = useState<Delivery | null>(null);
   const [loading, setLoading] = useState(true);
 
   const normalizeBookingStatus = (value?: string): BookingStatus => {
@@ -51,30 +46,22 @@ const PickupBookingDetails: React.FC<Props> = ({ route, navigation }) => {
     return 'pending';
   };
 
-  const normalizeDeliveryStatus = (value?: string): DeliveryStatus => {
+  const normalizePickupStatus = (value?: string): PickupStatus => {
     const status = (value || '').toLowerCase().replace(/ /g, '_');
-    if (status.includes('deliver') && status.includes('out')) return 'out_for_delivery';
-    if (status.includes('ready_for_delivery')) return 'ready_for_delivery';
-    if (status.includes('picked_up')) return 'picked_up';
-    if (status.includes('at_shop')) return 'at_shop';
     if (status.includes('out_for_pickup')) return 'out_for_pickup';
     if (status.includes('pickup_scheduled')) return 'out_for_pickup';
-    if (status.includes('deliver')) return 'delivered';
+    if (status.includes('picked_up')) return 'picked_up';
+    if (['at_shop', 'ready_for_delivery', 'out_for_delivery', 'delivered'].includes(status)) return 'at_shop';
     return 'pending';
   };
 
   const fetchDetails = useCallback(async (silent = false) => {
     try {
       if (!silent) setLoading(true);
-      const [bookingResponse, deliveries] = await Promise.all([
-        api.get(`${API_ENDPOINTS.BOOKINGS.BASE}/${bookingId}`),
-        getDeliveries({ booking_id: bookingId }),
-      ]);
+      const bookingResponse = await api.get(`${API_ENDPOINTS.BOOKINGS.BASE}/${bookingId}`);
       const bookingPayload = bookingResponse?.data;
       const bookingData = bookingPayload?.booking_id ? bookingPayload : bookingPayload?.data;
-      const deliveryRows = Array.isArray(deliveries) ? deliveries : [];
       setBooking(bookingData?.booking_id ? bookingData : null);
-      setDelivery(deliveryRows[0] || null);
     } catch (error: any) {
       if (!silent) {
         showAlert('Error', error?.response?.data?.message || 'Failed to load pickup booking.', undefined, 'error');
@@ -91,44 +78,28 @@ const PickupBookingDetails: React.FC<Props> = ({ route, navigation }) => {
   }, [fetchDetails]);
 
   const bookingStatus = normalizeBookingStatus(booking?.booking_status);
-  const deliveryStatus = normalizeDeliveryStatus(delivery?.status);
-  const bookingSteps: Array<{ key: BookingStatus; label: string }> = [
-    { key: 'pending', label: 'Pending' },
-    { key: 'confirmed', label: 'Confirmed' },
-    { key: 'processing', label: 'Processing' },
-    { key: 'completed', label: 'Completed' },
+  const pickupStatus = normalizePickupStatus(booking?.delivery_status);
+  const pickupSteps: Array<{ key: PickupStatus; label: string }> = [
+    { key: 'pending', label: 'Requested' },
+    { key: 'out_for_pickup', label: 'On the way' },
+    { key: 'picked_up', label: 'Picked up' },
+    { key: 'at_shop', label: 'At shop' },
   ];
-  const deliverySteps: Array<{ key: DeliveryStatus; label: string }> = [
-    { key: 'pending', label: 'Pending' },
-    { key: 'out_for_pickup', label: 'Out for Pickup' },
-    { key: 'picked_up', label: 'Picked Up' },
-    { key: 'at_shop', label: 'At Shop' },
-    { key: 'ready_for_delivery', label: 'Ready for Delivery' },
-    { key: 'out_for_delivery', label: 'Out for Delivery' },
-    { key: 'delivered', label: 'Delivered' },
-  ];
-  const bookingStepIndex = bookingStatus === 'cancelled'
-    ? -1
-    : bookingSteps.findIndex((step) => step.key === bookingStatus);
-  const deliveryStepIndex = deliverySteps.findIndex((step) => step.key === deliveryStatus);
+  const pickupStepIndex = pickupSteps.findIndex((step) => step.key === pickupStatus);
 
-  const statusMessage: Record<BookingStatus | DeliveryStatus, string> = {
-    pending: 'Waiting for pickup confirmation.',
-    confirmed: 'Your pickup has been confirmed.',
-    processing: 'Laundry is being processed.',
-    out_for_pickup: 'Your pickup is on the way.',
+  const statusMessage: Record<PickupStatus, string> = {
+    pending: 'Waiting for the shop to confirm your pickup.',
+    out_for_pickup: 'The shop is on the way to pick up your laundry.',
     picked_up: 'Your laundry has been picked up.',
-    at_shop: 'Your laundry has arrived at the shop.',
-    ready_for_delivery: 'Your laundry is ready for delivery.',
-    out_for_delivery: 'Your laundry is on the way.',
-    delivered: 'Your laundry has been delivered.',
-    completed: 'Laundry service completed.',
-    cancelled: 'Booking cancelled.',
+    at_shop: 'Your laundry has arrived at the shop. Check Delivery Progress separately for delivery updates.',
   };
 
   const formatDate = (value?: string) => value ? new Date(value).toLocaleDateString() : 'Not specified';
-  const formatDateTime = (value?: string) => value ? new Date(value).toLocaleString() : 'Not specified';
-  const formatAmount = (value?: number) => `₱${Number(value || 0).toFixed(2)}`;
+  const formatTime = (value?: string) => value
+    ? new Date(`1970-01-01T${value}`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : 'Pending shop estimate';
+  const formatAmount = (value?: number | null) =>
+    value == null ? 'Awaiting final amount confirmation' : `₱${Number(value).toFixed(2)}`;
 
   const handleCancel = () => {
     if (!booking || bookingStatus !== 'pending') return;
@@ -195,7 +166,7 @@ const PickupBookingDetails: React.FC<Props> = ({ route, navigation }) => {
         <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
           <Image source={require('../assets/img/icon/back.png')} style={styles.backIcon} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Pickup #{bookingId}</Text>
+        <Text style={styles.headerTitle}>Pickup Progress #{bookingId}</Text>
         <View style={styles.headerSpacer} />
       </LinearGradient>
 
@@ -210,46 +181,33 @@ const PickupBookingDetails: React.FC<Props> = ({ route, navigation }) => {
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Booking Progress</Text>
+            <Text style={styles.sectionTitle}>Pickup Progress</Text>
             {bookingStatus === 'cancelled' ? (
-              <View style={styles.cancelled}><Text style={styles.cancelledText}>{statusMessage.cancelled}</Text></View>
+              <View style={styles.cancelled}><Text style={styles.cancelledText}>Pickup booking cancelled.</Text></View>
             ) : (
               <View style={styles.stepper}>
-                {bookingSteps.map((step, index) => (
+                {pickupSteps.map((step, index) => (
                   <View style={styles.stepItem} key={step.key}>
-                    <View style={[styles.dot, index <= bookingStepIndex && styles.activeDot]} />
-                    {index < bookingSteps.length - 1 && <View style={[styles.line, index < bookingStepIndex && styles.activeLine]} />}
-                    <Text style={[styles.stepLabel, index <= bookingStepIndex && styles.activeLabel]}>{step.label}</Text>
+                    <View style={[styles.dot, index <= pickupStepIndex && styles.activeDot]} />
+                    {index < pickupSteps.length - 1 && <View style={[styles.line, index < pickupStepIndex && styles.activeLine]} />}
+                    <Text style={[styles.stepLabel, index <= pickupStepIndex && styles.activeLabel]}>{step.label}</Text>
                   </View>
                 ))}
               </View>
             )}
-            <Text style={styles.message}>{statusMessage[bookingStatus]}</Text>
-          </View>
-
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Pickup & Delivery Progress</Text>
-            <View style={styles.stepper}>
-              {deliverySteps.map((step, index) => (
-                <View style={styles.stepItem} key={step.key}>
-                  <View style={[styles.dot, index <= deliveryStepIndex && styles.activeDot]} />
-                  {index < deliverySteps.length - 1 && <View style={[styles.line, index < deliveryStepIndex && styles.activeLine]} />}
-                  <Text style={[styles.stepLabel, index <= deliveryStepIndex && styles.activeLabel]}>{step.label}</Text>
-                </View>
-              ))}
-            </View>
-            <Text style={styles.message}>{statusMessage[deliveryStatus]}</Text>
+            {bookingStatus === 'cancelled'
+              ? null
+              : <Text style={styles.message}>{statusMessage[pickupStatus]}</Text>}
           </View>
 
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>Pickup Details</Text>
             <Detail label="Shop" value={booking.shop_name} />
             <Detail label="Service" value={booking.service_name || 'Laundry service'} />
-            <Detail label="Pickup address" value={delivery?.pickup_address || 'Not specified'} />
-            <Detail label="Delivery address" value={delivery?.delivery_address || 'Not specified'} />
-            <Detail label="Pickup time" value={formatDateTime(delivery?.delivery_time)} />
-            <Detail label="Pickup date" value={formatDate(booking.pickup_date)} />
-            <Detail label="Total amount" value={formatAmount(booking.total_amount)} />
+            <Detail label="Pickup address" value={booking.requested_pickup_address || 'Not specified'} />
+            <Detail label="Estimated pickup time" value={formatTime(booking.estimated_pickup_time)} />
+            <Detail label="Request date" value={formatDate(booking.pickup_date || booking.created_at)} />
+            <Detail label="Estimated total" value={formatAmount(booking.total_amount)} />
             {booking.payment_method && <Detail label="Payment" value={`${booking.payment_method.toUpperCase()}${booking.payment_status ? ` (${booking.payment_status})` : ''}`} />}
             {bookingStatus !== 'cancelled' && (bookingStatus === 'pending' || bookingStatus === 'confirmed') && (
               <TouchableOpacity style={styles.cancelButton} onPress={handleCancel}>

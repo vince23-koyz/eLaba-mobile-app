@@ -31,11 +31,13 @@ export default function ConvoScreen() {
   const [userType, setUserType] = useState<'customer' | 'admin'>('customer');
   const [isSocketConnected, setIsSocketConnected] = useState(false);
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+  const [editingMessage, setEditingMessage] = useState<Message | null>(null);
   const [actionMessage, setActionMessage] = useState<Message | null>(null);
   const [actionMenuPlacement, setActionMenuPlacement] = useState<'above' | 'below'>('above');
   const [messageToUnsend, setMessageToUnsend] = useState<Message | null>(null);
   
   const scrollViewRef = useRef<ScrollView>(null);
+  const inputRef = useRef<TextInput>(null);
   const headerRef = useRef<View>(null);
   const messageBubbleRefs = useRef<Record<string, View | null>>({});
   const swipeAnimationsRef = useRef<Record<string, Animated.Value>>({});
@@ -47,7 +49,7 @@ export default function ConvoScreen() {
   const readSyncPendingRef = useRef(false);
   const readSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   
-  const { messages, loading, sendMessage, unsendMessage, loadConversation, clearMessages, leaveConversation } = useMessaging(userId, userType);
+  const { messages, loading, sendMessage, unsendMessage, editMessage, loadConversation, clearMessages, leaveConversation } = useMessaging(userId, userType);
   const { clearConversationUnreadState } = useUnreadMessages(userId || '', userType);
 
   const clearConversationNotification = useCallback(async () => {
@@ -347,6 +349,20 @@ export default function ConvoScreen() {
 
   const handleSendMessage = async () => {
     if (!inputText.trim()) return;
+
+    if (editingMessage) {
+      try {
+        await editMessage(editingMessage, inputText);
+        setInputText('');
+        setInputHeight(40);
+        setEditingMessage(null);
+        Keyboard.dismiss();
+      } catch (error) {
+        console.error('Edit message error:', error);
+        showAlert('Error', 'Failed to edit message. Please try again.', undefined, 'error');
+      }
+      return;
+    }
     
     // Check socket connection before sending
     if (!isSocketConnected) {
@@ -451,6 +467,16 @@ export default function ConvoScreen() {
     if (!actionMessage) return;
     setReplyingTo(actionMessage);
     closeMessageActions();
+  };
+
+  const handleEditFromActions = () => {
+    if (!actionMessage) return;
+    setEditingMessage(actionMessage);
+    setReplyingTo(null);
+    setInputText(actionMessage.message_text);
+    setInputHeight(40);
+    closeMessageActions();
+    inputRef.current?.focus();
   };
 
   const openMessageActionsForBubble = (message: Message, messageKey: string) => {
@@ -629,7 +655,7 @@ export default function ConvoScreen() {
             styles.messageTime,
             isMyMessage ? styles.myMessageTime : styles.otherMessageTime,
           ]}>
-            {formatTime(message.created_at)}
+            {formatTime(message.created_at)}{message.edited_at ? ' · Edited' : ''}
           </Text> : null}
           </TouchableOpacity>
         </Animated.View>
@@ -660,12 +686,20 @@ export default function ConvoScreen() {
             ]}
           >
             {isMyMessage && !actionMessage.is_unsent ? (
-              <TouchableOpacity
-                style={styles.messageActionButton}
-                onPress={() => handleUnsendMessage(actionMessage)}
-              >
-                <Text style={styles.unsendActionText}>Unsent</Text>
-              </TouchableOpacity>
+              <>
+                <TouchableOpacity
+                  style={styles.messageActionButton}
+                  onPress={handleEditFromActions}
+                >
+                  <Text style={styles.replyActionText}>Edit</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.messageActionButton}
+                  onPress={() => handleUnsendMessage(actionMessage)}
+                >
+                  <Text style={styles.unsendActionText}>Unsend</Text>
+                </TouchableOpacity>
+              </>
             ) : null}
             <TouchableOpacity
               style={styles.messageActionButton}
@@ -840,7 +874,25 @@ export default function ConvoScreen() {
         {/* Footer (Messaging Input) with safe area */}
         <SafeAreaView edges={['bottom']} style={[styles.footerSafe, { paddingBottom: bottomInset }]}>
           <View style={styles.footerInner}>
-            {replyingTo ? (
+            {editingMessage ? (
+              <View style={styles.replyPreview}>
+                <View style={styles.replyPreviewContent}>
+                  <Text style={styles.replyPreviewLabel}>Editing message</Text>
+                  <Text numberOfLines={1} style={styles.replyPreviewText}>{editingMessage.message_text}</Text>
+                </View>
+                <TouchableOpacity
+                  accessibilityLabel="Cancel editing"
+                  onPress={() => {
+                    setEditingMessage(null);
+                    setInputText('');
+                    setInputHeight(40);
+                  }}
+                  style={styles.cancelReplyButton}
+                >
+                  <Text style={styles.cancelReplyText}>×</Text>
+                </TouchableOpacity>
+              </View>
+            ) : replyingTo ? (
               <View style={styles.replyPreview}>
                 <View style={styles.replyPreviewContent}>
                   <Text style={styles.replyPreviewLabel}>Replying to message</Text>
@@ -857,11 +909,12 @@ export default function ConvoScreen() {
             ) : null}
             <View style={styles.inputContainer}>
               <TextInput
+                ref={inputRef}
                 style={[
                   styles.inputPlaceholder,
                   { height: Math.min(Math.max(40, inputHeight), screenHeight * 0.2) }
                 ]}
-                placeholder="Type a message..."
+                placeholder={editingMessage ? 'Edit message...' : 'Type a message...'}
                 placeholderTextColor="#999"
                 keyboardType="default"
                 multiline={true}
@@ -870,8 +923,14 @@ export default function ConvoScreen() {
                 onContentSizeChange={(e) => setInputHeight(e.nativeEvent.contentSize.height)}
               />
             </View>
-            <TouchableOpacity style={styles.sendButton} onPress={handleSendMessage}>
-              <Image source={require('../../assets/img/icon/sent2.png')} style={styles.sendIcon} />
+            <TouchableOpacity
+              accessibilityLabel={editingMessage ? 'Save edited message' : 'Send message'}
+              style={styles.sendButton}
+              onPress={handleSendMessage}
+            >
+              {editingMessage
+                ? <Text style={styles.saveButtonText}>Save</Text>
+                : <Image source={require('../../assets/img/icon/sent2.png')} style={styles.sendIcon} />}
             </TouchableOpacity>
           </View>
         </SafeAreaView>
@@ -1250,6 +1309,11 @@ const styles = StyleSheet.create({
     height: 28,
     tintColor: '#224ee0',
     marginBottom: 3,
+  },
+  saveButtonText: {
+    color: '#224ee0',
+    fontSize: 15,
+    fontWeight: '700',
   },
   scrollViewContainer: {
     flex: 1,

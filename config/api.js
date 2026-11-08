@@ -1,11 +1,12 @@
 // implemented to avoid hard-coding URLs
 import axios from 'axios';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // switch between different backend origins here
 
 // const DEFAULT_BASE_ORIGIN = 'http://localhost:5000';        // iOS simulator / local
-// const DEFAULT_BASE_ORIGIN = 'http://10.0.2.2:5000';         // Android emulator
-const DEFAULT_BASE_ORIGIN = 'https://api.elaba.tech';      // Hostinger VPS
+const DEFAULT_BASE_ORIGIN = 'http://10.0.2.2:5000';         // Android emulator
+// const DEFAULT_BASE_ORIGIN = 'https://api.elaba.tech';      // Hostinger VPS
 
 // Fallback origins used for recovery when primary origin is unreachable (dev only)
 export const FALLBACK_ORIGINS = [ 
@@ -31,6 +32,175 @@ export const api = axios.create({
   timeout: API_CONFIG.TIMEOUT,
 });
 
+async function getRefreshedCustomerToken() {
+  const refreshToken = await AsyncStorage.getItem('customerRefreshToken');
+  if (!refreshToken) {
+    await AsyncStorage.removeItem('customerAuthToken');
+    throw new Error('Your login expired. Please sign in again.');
+  }
+
+  try {
+    const response = await api.post(API_ENDPOINTS.AUTH.CUSTOMER_REFRESH, {
+      refresh_token: refreshToken,
+    });
+    const token = response.data?.token;
+    if (typeof token !== 'string' || !token) {
+      throw new Error('The server did not return a renewed access token.');
+    }
+    await AsyncStorage.setItem('customerAuthToken', token);
+    return token;
+  } catch (error) {
+    if (error?.response?.status === 401) {
+      await AsyncStorage.multiRemove(['customerAuthToken', 'customerRefreshToken']);
+      throw new Error('Your login expired. Please sign in again.');
+    }
+    throw error;
+  }
+}
+
+async function withCustomerAccessToken(sendRequest) {
+  let token = await AsyncStorage.getItem('customerAuthToken');
+  if (!token) token = await getRefreshedCustomerToken();
+
+  try {
+    return await sendRequest(token);
+  } catch (error) {
+    if (error?.response?.status !== 401) throw error;
+    token = await getRefreshedCustomerToken();
+    try {
+      return await sendRequest(token);
+    } catch (retryError) {
+      if (retryError?.response?.status === 401) {
+        await AsyncStorage.multiRemove(['customerAuthToken', 'customerRefreshToken']);
+        throw new Error('Your login expired. Please sign in again.');
+      }
+      throw retryError;
+    }
+  }
+}
+
+/**
+ * @param {{
+ *   booking_type: string,
+ *   shop_id: number,
+ *   service_id: number,
+ *   payment_method?: 'cod' | 'online',
+ *   pickup_address?: string,
+ *   delivery_address?: string
+ * }} request
+ */
+export async function createLaundryRequest(request, idempotencyKey) {
+  const {
+    booking_type,
+    shop_id,
+    service_id,
+    payment_method,
+    pickup_address,
+    delivery_address,
+  } = request;
+  if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim()) {
+    throw new Error('An idempotency key is required to submit a laundry request.');
+  }
+  const parsedServiceId = typeof service_id === 'number' ? service_id : Number(service_id);
+  if (!Number.isSafeInteger(parsedServiceId) || parsedServiceId <= 0) {
+    throw new Error('Please select a valid laundry service before submitting your request.');
+  }
+  if (
+    booking_type === 'Pick up' &&
+    !['cod', 'online'].includes(String(payment_method || '').toLowerCase())
+  ) {
+    throw new Error('Please choose a valid payment method for this pickup request before submitting.');
+  }
+  if (booking_type === 'Walk in' && payment_method != null) {
+    throw new Error('Choose a payment method from the booking progress screen after the shop confirms the total.');
+  }
+
+  return withCustomerAccessToken(token => api.post(
+    API_ENDPOINTS.BOOKINGS.BASE,
+    {
+      request_mode: 'laundry_request',
+      booking_type,
+      shop_id,
+      service_id: parsedServiceId,
+      ...(booking_type === 'Pick up' ? { payment_method } : {}),
+      ...(booking_type === 'Pick up'
+        ? { pickup_address, delivery_address }
+        : {}),
+    },
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Idempotency-Key': idempotencyKey.trim(),
+      },
+    },
+  ));
+}
+
+export async function selectWalkInPaymentMethod(bookingId, paymentMethod) {
+  const parsedBookingId = typeof bookingId === 'number' ? bookingId : Number(bookingId);
+  if (!Number.isSafeInteger(parsedBookingId) || parsedBookingId <= 0) {
+    throw new Error('A valid booking ID is required to select a payment method.');
+  }
+  if (paymentMethod !== 'cash' && paymentMethod !== 'online') {
+    throw new Error('Choose Cash or Online Payment.');
+  }
+
+  return withCustomerAccessToken(token => api.patch(
+    API_ENDPOINTS.BOOKINGS.PAYMENT_METHOD(parsedBookingId),
+    { payment_method: paymentMethod },
+    { headers: { Authorization: `Bearer ${token}` } },
+  ));
+}
+
+export async function createWalkInGCashPaymentRequest(bookingId, payload) {
+  const parsedBookingId = typeof bookingId === 'number' ? bookingId : Number(bookingId);
+  if (!Number.isSafeInteger(parsedBookingId) || parsedBookingId <= 0) {
+    throw new Error('A valid booking ID is required to start GCash payment.');
+  }
+  if (!Number.isFinite(payload?.amount) || payload.amount <= 0) {
+    throw new Error('A valid confirmed total amount is required to start GCash payment.');
+  }
+
+  return withCustomerAccessToken(token => api.post(
+    API_ENDPOINTS.PAYMENTS.GCASH.WALK_IN_CREATE(parsedBookingId),
+    payload,
+    { headers: { Authorization: 'Bearer ' + token } },
+  ));
+}
+
+export async function verifyWalkInGCashPaymentRequest(bookingId) {
+  const parsedBookingId = typeof bookingId === 'number' ? bookingId : Number(bookingId);
+  if (!Number.isSafeInteger(parsedBookingId) || parsedBookingId <= 0) {
+    throw new Error('A valid booking ID is required to verify GCash payment.');
+  }
+
+  return withCustomerAccessToken(token => api.post(
+    API_ENDPOINTS.PAYMENTS.GCASH.WALK_IN_VERIFY(parsedBookingId),
+    {},
+    { headers: { Authorization: 'Bearer ' + token } },
+  ));
+}
+
+export async function respondToLaundryPriceConfirmation(bookingId, action) {
+  const parsedBookingId = typeof bookingId === 'number' ? bookingId : Number(bookingId);
+  if (!Number.isSafeInteger(parsedBookingId) || parsedBookingId <= 0) {
+    throw new Error('A valid booking ID is required to respond to the final amount.');
+  }
+  if (action !== 'accept' && action !== 'decline') {
+    throw new Error('Please choose whether to accept or decline the final amount.');
+  }
+
+  return withCustomerAccessToken(token => api.patch(
+    `${API_ENDPOINTS.BOOKINGS.BASE}/${parsedBookingId}/price-confirmation-response`,
+    { action },
+    {
+      headers: {
+      Authorization: `Bearer ${token}`,
+      },
+    },
+  ));
+}
+
 export function setBaseOrigin(origin) {
   if (typeof origin !== 'string' || !origin) return;
   BASE_ORIGIN = origin.replace(/\/$/, '');
@@ -43,6 +213,7 @@ export const API_ENDPOINTS = {
     OTP_VERIFY: '/otp/verify',
     RESET_PASSWORD: '/otp/reset-password',
     REGISTER_CUSTOMER: '/customers',
+    CUSTOMER_REFRESH: '/customers/refresh',
   },
   CUSTOMERS: {
     BASE: '/customers',
@@ -63,7 +234,7 @@ export const API_ENDPOINTS = {
   },
   BOOKINGS: {
     BASE: '/bookings',
-    RESCHEDULE: (id) => `/bookings/${id}/reschedule`,
+    PAYMENT_METHOD: (id) => `/bookings/${id}/payment-method`,
   },
   PAYMENTS: {
     BASE: '/payments',
@@ -72,6 +243,8 @@ export const API_ENDPOINTS = {
       CREATE: '/payments/gcash/create',
       STATUS: (paymentIntentId) => `/payments/gcash/status/${paymentIntentId}`,
       CLEANUP: (bookingId) => `/payments/gcash/cleanup/${bookingId}`,
+      WALK_IN_CREATE: (bookingId) => `/payments/gcash/walk-in/${bookingId}/create`,
+      WALK_IN_VERIFY: (bookingId) => `/payments/gcash/walk-in/${bookingId}/verify`,
     },
     REFUND_STATUS: (bookingId, customerId) => `/payments/refunds/booking/${bookingId}/status?customer_id=${customerId}`,
   },

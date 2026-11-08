@@ -316,21 +316,22 @@ export default function NotificationScreen({ navigation }: Props) {
   const rootNav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const CheckProgress = async (notif: NotificationItem) => {
     const title = (notif.title || '').toLowerCase();
-    if (notif.booking_id && (title.includes('reschedule approved') || title.includes('reschedule rejected'))) {
-      rootNav.navigate('WalkInBookingDetails', { bookingId: notif.booking_id });
-    } else if (notif.booking_id && (title.includes('booking') || title.includes('confirm') || title.includes('progress') || getNotificationType(title) === 'delivery')) {
+    if (notif.booking_id && (title.includes('booking') || title.includes('confirm') || title.includes('progress') || title.includes('reschedule') || getNotificationType(title) === 'delivery')) {
       try {
         const response = await api.get(`${API_ENDPOINTS.BOOKINGS.BASE}/${notif.booking_id}`);
         const booking = response?.data?.booking_id ? response.data : response?.data?.data;
         const bookingType = (booking?.booking_type || '').toLowerCase();
-        if (bookingType === 'pick up' || bookingType === 'pickup') {
+        if (title.includes('delivery') && !title.includes('pickup')) {
+          rootNav.navigate('DeliveryBookingDetails', { bookingId: notif.booking_id });
+        } else if (bookingType === 'pick up' || bookingType === 'pickup') {
           rootNav.navigate('PickupBookingDetails', { bookingId: notif.booking_id });
         } else {
           rootNav.navigate('WalkInBookingDetails', { bookingId: notif.booking_id });
         }
       } catch {
-        // Delivery notifications have enough context to use the pickup screen safely.
-        if (getNotificationType(title) === 'delivery') {
+        if (title.includes('delivery') && !title.includes('pickup')) {
+          rootNav.navigate('DeliveryBookingDetails', { bookingId: notif.booking_id });
+        } else if (getNotificationType(title) === 'delivery') {
           rootNav.navigate('PickupBookingDetails', { bookingId: notif.booking_id });
         } else {
           rootNav.navigate('WalkInBookingDetails', { bookingId: notif.booking_id });
@@ -339,6 +340,17 @@ export default function NotificationScreen({ navigation }: Props) {
     } else {
       showAlert('Info', 'This notification has no booking to track.', undefined, 'info');
     }
+  };
+
+  const formatNotificationMessage = (notification: NotificationItem) => {
+    if ((notification.title || '').toLowerCase().includes('reschedule approved')) {
+      return notification.message
+        .replace(/(\d{4}-\d{2}-\d{2})[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?/g, '$1')
+        .replace(/(\w{3} \w{3} \d{1,2} \d{4}) \d{2}:\d{2}:\d{2} GMT[^\s]+(?: \([^)]*\))?/g, '$1')
+        .replace(/(\d{1,2}\/\d{1,2}\/\d{4}),?\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?/gi, '$1')
+        .replace(/(\w+ \d{1,2}, \d{4}),?\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?/gi, '$1');
+    }
+    return notification.message;
   };
 
   const handleDeclinedCancel = (notification: NotificationItem) => {
@@ -380,22 +392,6 @@ export default function NotificationScreen({ navigation }: Props) {
       ],
       'confirm',
     );
-  };
-
-  const handleDeclinedReschedule = (notification: NotificationItem) => {
-    if (!notification.booking_id) return;
-    rootNav.navigate('RescheduleBooking', { bookingId: notification.booking_id });
-  };
-
-  const formatNotificationMessage = (notification: NotificationItem) => {
-    if ((notification.title || '').toLowerCase().includes('reschedule approved')) {
-      return notification.message
-        .replace(/(\d{4}-\d{2}-\d{2})[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?/g, '$1')
-        .replace(/(\w{3} \w{3} \d{1,2} \d{4}) \d{2}:\d{2}:\d{2} GMT[^\s]+(?: \([^)]*\))?/g, '$1')
-        .replace(/(\d{1,2}\/\d{1,2}\/\d{4}),?\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?/gi, '$1')
-        .replace(/(\w+ \d{1,2}, \d{4}),?\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?/gi, '$1');
-    }
-    return notification.message;
   };
 
   return (
@@ -595,9 +591,9 @@ export default function NotificationScreen({ navigation }: Props) {
                             </TouchableOpacity>
                             <TouchableOpacity
                               style={[styles.actionButton, styles.secondaryButton]}
-                              onPress={() => handleDeclinedReschedule(notification)}
+                              onPress={() => CheckProgress(notification)}
                             >
-                              <Text style={styles.secondaryButtonText}>Reschedule</Text>
+                              <Text style={styles.secondaryButtonText}>View Details</Text>
                             </TouchableOpacity>
                           </>
                         )}

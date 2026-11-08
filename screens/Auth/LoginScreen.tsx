@@ -129,7 +129,15 @@ export default function LoginScreen() {
       if (response.data?.success) {
         // Reset attempts on successful login for this phone number
         await updateAttempts(0, null);
-        const { customer } = response.data;
+        const { customer, token, refresh_token: refreshToken } = response.data;
+        if (typeof token !== 'string' || !token) {
+          throw new Error('Secure login token was not returned.');
+        }
+        if (typeof refreshToken !== 'string' || !refreshToken) {
+          throw new Error('Secure session renewal token was not returned.');
+        }
+        await AsyncStorage.setItem('customerAuthToken', token);
+        await AsyncStorage.setItem('customerRefreshToken', refreshToken);
         await AsyncStorage.setItem('customerId', customer.customer_id.toString());
         await AsyncStorage.setItem('customerName', customer.first_name);
         await AsyncStorage.setItem('customerLastName', customer.last_name);

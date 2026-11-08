@@ -16,6 +16,7 @@ export interface Message {
   reply_to_message_text?: string | null;
   is_unsent?: number | boolean;
   unsent_at?: string | null;
+  edited_at?: string | null;
 }
 
 export interface Conversation {
@@ -159,12 +160,30 @@ const useMessaging = (userId: string, userType: 'customer' | 'admin') => {
         ));
       };
       socketService.onMessageUnsent(handleMessageUnsent);
+      const handleMessageEdited = (payload: {
+        message_id: number;
+        message_text: string;
+        edited_at: string;
+      }) => {
+        setMessages(prev => prev.map(message => {
+          const messageId = message.id ?? message.message_id;
+          if (messageId?.toString() === payload.message_id.toString()) {
+            return { ...message, message_text: payload.message_text, edited_at: payload.edited_at };
+          }
+          if (message.reply_to_message_id?.toString() === payload.message_id.toString()) {
+            return { ...message, reply_to_message_text: payload.message_text };
+          }
+          return message;
+        }));
+      };
+      socketService.onMessageEdited(handleMessageEdited);
 
       // Cleanup function
       return () => {
         console.log('🧹 Cleaning up socket listeners');
         socketService.offReceiveMessage(handleIncomingMessage);
         socketService.offMessageUnsent(handleMessageUnsent);
+        socketService.offMessageEdited(handleMessageEdited);
         setCurrentConversation(null);
       };
 
@@ -264,6 +283,45 @@ const useMessaging = (userId: string, userType: 'customer' | 'admin') => {
     } catch (error) {
       console.error('❌ Error unsending message:', error);
       throw error;
+    }
+  };
+
+  const editMessage = async (message: Message, messageText: string) => {
+    const messageId = message.id ?? message.message_id;
+    const updatedText = messageText.trim();
+    if (!messageId || message.is_unsent || !updatedText) {
+      throw new Error('This message cannot be edited.');
+    }
+
+    try {
+      const response = await api.put(`/messages/${messageId}/edit`, {
+        sender_id: userId,
+        sender_type: userType,
+        message_text: updatedText,
+      });
+      const updatedMessage = response.data?.message;
+
+      if (!updatedMessage?.message_text || !updatedMessage?.edited_at) {
+        throw new Error('The edited message response is incomplete.');
+      }
+
+      setMessages(prev => prev.map(currentMessage => {
+        const currentId = currentMessage.id ?? currentMessage.message_id;
+        if (currentId?.toString() === messageId.toString()) {
+          return {
+            ...currentMessage,
+            message_text: updatedMessage.message_text,
+            edited_at: updatedMessage.edited_at,
+          };
+        }
+        if (currentMessage.reply_to_message_id?.toString() === messageId.toString()) {
+          return { ...currentMessage, reply_to_message_text: updatedMessage.message_text };
+        }
+        return currentMessage;
+      }));
+    } catch (editError) {
+      console.error('❌ Error editing message:', editError);
+      throw editError;
     }
   };
 
@@ -423,6 +481,7 @@ const useMessaging = (userId: string, userType: 'customer' | 'admin') => {
     loading,
     sendMessage,
     unsendMessage,
+    editMessage,
     loadConversation,
     loadConversations,
     clearMessages,

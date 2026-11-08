@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, Image, Animated, Easing } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, Image, Animated, Easing, Modal, ActivityIndicator } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/Navigator';
 import axios from 'axios';
-import { api, API_ENDPOINTS, setBaseOrigin, FALLBACK_ORIGINS } from '../config/api';
+import { api, API_ENDPOINTS, setBaseOrigin, FALLBACK_ORIGINS, selectWalkInPaymentMethod } from '../config/api';
+import paymongoService from '../services/paymongoService';
+import { WebView } from 'react-native-webview';
 import { useAlert } from '../context/AlertContext';
 import socketService from '../services/socketService';
 import { useUserData } from '../hook/useUserData';
@@ -14,7 +16,9 @@ type Order = {
   booking_type: string;
   booking_date: string;
   booking_status: string;
-  total_amount: number;
+  total_amount: number | null;
+  price_confirmation_status?: string | null;
+  estimated_weight_kg?: number | null;
   service_name?: string | null;
   shop_id: number;
   shop_name: string;
@@ -25,12 +29,14 @@ type Order = {
 
 const isGcash = (order: Order) => (order.payment_method || '').toLowerCase() === 'gcash';
 
-type RescheduleRequest = {
-  reschedule_id: number;
-  requested_date: string;
-  reason?: string | null;
-  status: 'Pending' | 'Approved' | 'Rejected';
-};
+function getPaymentMethodLabel(method?: string) {
+  const normalized = String(method || '').trim().toLowerCase();
+  if (normalized === 'cod') return 'Cash on Delivery';
+  if (normalized === 'online') return 'Online Payment';
+  if (normalized === 'gcash') return 'GCash via PayMongo';
+  if (normalized === 'cash') return 'Cash';
+  return method || 'Not selected';
+}
 
 type Props = NativeStackScreenProps<RootStackParamList, 'WalkInBookingDetails'>;
 
@@ -39,8 +45,13 @@ const WalkInBookingDetails: React.FC<Props> = ({ route, navigation }) => {
   const { showAlert } = useAlert();
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [savingPaymentMethod, setSavingPaymentMethod] = useState(false);
+  const [startingGcashPayment, setStartingGcashPayment] = useState(false);
+  const [verifyingGcashPayment, setVerifyingGcashPayment] = useState(false);
+  const [gcashCheckout, setGcashCheckout] = useState<{ paymentIntentId: string; redirectUrl: string } | null>(null);
   const { userData } = useUserData();
   const skeletonShimmer = useRef(new Animated.Value(0)).current;
+  const verifyingGcashRef = useRef(false);
   const skeletonTranslate = skeletonShimmer.interpolate({
     inputRange: [0, 1],
     outputRange: [-260, 260],
@@ -78,7 +89,6 @@ const WalkInBookingDetails: React.FC<Props> = ({ route, navigation }) => {
 
   type WalkInStep = 'pending' | 'confirmed' | 'processing' | 'completed' | 'cancelled';
   const status = normalizeStatus(order?.booking_status || 'pending') as WalkInStep;
-  const [rescheduleRequest, setRescheduleRequest] = useState<RescheduleRequest | null>(null);
   const steps = ['Pending', 'Confirmed', 'Processing', 'Completed'];
   const stepMap: Record<Exclude<WalkInStep, 'cancelled'>, number> = {
     pending: 0,
@@ -87,23 +97,23 @@ const WalkInBookingDetails: React.FC<Props> = ({ route, navigation }) => {
     completed: 3,
   };
   const stepIndex = stepMap[(status === 'cancelled' ? 'pending' : status) as Exclude<WalkInStep, 'cancelled'>];
+  const hasConfirmedTotal = Boolean(
+    order?.total_amount != null &&
+    Number.isFinite(Number(order.total_amount)) &&
+    Number(order.total_amount) > 0 &&
+    ['confirmed', 'awaiting_customer', 'accepted', 'declined']
+      .includes((order?.price_confirmation_status || '').toLowerCase()),
+  );
+  const paymentStatus = String(order?.payment_status || '').toLowerCase();
+  const canSelectPaymentMethod = !paymentStatus || ['pending', 'failed', 'cancelled'].includes(paymentStatus);
 
   const getStatusMessage = (key: string) => {
-    if (key === 'confirmed' && rescheduleRequest?.status === 'Pending') {
-      return 'Your booking is confirmed. Reschedule request is pending staff review.';
-    }
-    if (key === 'confirmed' && rescheduleRequest?.status === 'Approved') {
-      return 'Your booking is confirmed. Please bring your laundry on the new assigned date.';
-    }
-    if (key === 'confirmed' && rescheduleRequest?.status === 'Rejected') {
-      return 'Your booking is confirmed. Please bring your laundry on the current booking date.';
-    }
     const messages: { [key: string]: string } = {
       pending: 'Waiting for confirmation',
-      confirmed: 'Your booking is confirmed. Please bring your laundry on the scheduled date.',
+      confirmed: 'Your laundry request is queued for processing.',
       processing: 'Laundry in progress',
-      completed: 'Service completed',
-      cancelled: 'Booking cancelled',
+      completed: 'Laundry service completed.',
+      cancelled: 'Laundry request cancelled.',
     };
     return messages[key] || 'Status unknown';
   };
@@ -232,43 +242,6 @@ const WalkInBookingDetails: React.FC<Props> = ({ route, navigation }) => {
     };
   }, [bookingId, fetchOrder, userData?.customerId]);
 
-  const fetchRescheduleRequest = useCallback(async () => {
-    if (!userData?.customerId) return;
-    try {
-      const response = await api.get(`${API_ENDPOINTS.BOOKINGS.RESCHEDULE(bookingId)}?customer_id=${userData.customerId}`);
-      setRescheduleRequest(response.data || null);
-    } catch {
-      setRescheduleRequest(null);
-    }
-  }, [bookingId, userData?.customerId]);
-
-  useEffect(() => {
-    fetchRescheduleRequest();
-  }, [fetchRescheduleRequest]);
-
-  useEffect(() => {
-    const unsubscribe = navigation.addListener('focus', fetchRescheduleRequest);
-    return unsubscribe;
-  }, [fetchRescheduleRequest, navigation]);
-
-  useEffect(() => {
-    const onRescheduleReviewed = (payload: { bookingId?: number; booking_id?: number; status?: 'Approved' | 'Rejected' }) => {
-      const incomingBookingId = Number(payload?.bookingId ?? payload?.booking_id);
-      if (!incomingBookingId || incomingBookingId !== Number(bookingId) || !payload.status) return;
-
-      setRescheduleRequest((previous) => previous ? { ...previous, status: payload.status as RescheduleRequest['status'] } : previous);
-      fetchOrder(true);
-      fetchRescheduleRequest();
-    };
-
-    socketService.onRescheduleReviewed(onRescheduleReviewed);
-    return () => socketService.offRescheduleReviewed();
-  }, [bookingId, fetchOrder, fetchRescheduleRequest]);
-
-  const formatDateOnly = (value: string) => value.split('T')[0];
-
-  const canReschedule = status === 'pending';
-
   const renderSkeletonBlock = (style: object) => (
     <View style={[styles.skeletonBlock, style]}>
       <Animated.View
@@ -366,6 +339,151 @@ const WalkInBookingDetails: React.FC<Props> = ({ route, navigation }) => {
     );
   };
 
+  const handleSelectPaymentMethod = async (paymentMethod: 'cash' | 'online') => {
+    if (!order || savingPaymentMethod || !hasConfirmedTotal) return;
+    if (
+      paymentMethod === 'online' &&
+      order.payment_method === 'gcash' &&
+      String(order.payment_status || '').toLowerCase() === 'pending'
+    ) {
+      return;
+    }
+
+    setSavingPaymentMethod(true);
+    try {
+      const response = await selectWalkInPaymentMethod(order.booking_id, paymentMethod);
+      const savedPaymentMethod = response.data?.payment_method || paymentMethod;
+      setOrder(previous => previous
+        ? { ...previous, payment_method: savedPaymentMethod, payment_status: 'pending' }
+        : previous);
+      if (paymentMethod === 'online') {
+        return;
+      }
+      showAlert('Payment method saved', 'Cash has been selected for this order.', undefined, 'success');
+    } catch (error: any) {
+      showAlert(
+        'Unable to select payment method',
+        error?.response?.data?.message || error?.message || 'Please try again.',
+        undefined,
+        'error',
+      );
+    } finally {
+      setSavingPaymentMethod(false);
+    }
+  };
+
+  const verifyGcashCheckout = async () => {
+    if (!order || verifyingGcashRef.current) return;
+    verifyingGcashRef.current = true;
+    setVerifyingGcashPayment(true);
+    try {
+      const result = await paymongoService.verifyWalkInGCashPayment(order.booking_id);
+      setGcashCheckout(null);
+      await fetchOrder(true);
+      if (result.status === 'paid') {
+        showAlert('Payment successful', 'PayMongo confirmed your GCash payment.', undefined, 'success');
+      } else if (result.status === 'failed') {
+        showAlert('Payment not completed', 'The GCash payment was canceled or unsuccessful. You can try again.', undefined, 'warning');
+      } else {
+        showAlert('Payment processing', 'PayMongo is still processing the payment. This booking will update when the status is confirmed.', undefined, 'info');
+      }
+    } catch (error: any) {
+      showAlert(
+        'Unable to verify payment',
+        error?.response?.data?.message || error?.message || 'Please try again.',
+        undefined,
+        'error',
+      );
+    } finally {
+      verifyingGcashRef.current = false;
+      setVerifyingGcashPayment(false);
+    }
+  };
+
+  const handleStartGcashPayment = async () => {
+    if (!order || startingGcashPayment || !hasConfirmedTotal) return;
+    if (!userData.customerName?.trim() || !userData.customerEmail?.trim() || !userData.customerPhone?.trim()) {
+      showAlert(
+        'Customer information needed',
+        'Please make sure your name, email, and phone number are saved in your profile before paying with GCash.',
+        undefined,
+        'warning',
+      );
+      return;
+    }
+
+    setStartingGcashPayment(true);
+    try {
+      const amount = Number(order.total_amount);
+      const result = await paymongoService.createWalkInGCashPayment(
+        order.booking_id,
+        amount,
+        `eLaba - ${order.shop_name} - Laundry service (Walk in)`,
+        {
+          name: `${userData.customerName} ${userData.customerLastName || ''}`.trim(),
+          email: userData.customerEmail,
+          phone: userData.customerPhone,
+        },
+      );
+      setOrder(previous => previous
+        ? { ...previous, payment_method: 'gcash', payment_status: 'pending' }
+        : previous);
+
+      if (result.status === 'paid') {
+        await fetchOrder(true);
+        showAlert('Payment successful', 'PayMongo confirmed your GCash payment.', undefined, 'success');
+        return;
+      }
+      if (!result.paymentIntentId) {
+        throw new Error('PayMongo did not return a checkout reference.');
+      }
+      if (result.redirectUrl) {
+        setGcashCheckout({
+          paymentIntentId: result.paymentIntentId,
+          redirectUrl: result.redirectUrl,
+        });
+        return;
+      }
+
+      const providerStatus = await paymongoService.pollPaymentStatus(result.paymentIntentId);
+      if (providerStatus === 'succeeded' || providerStatus === 'canceled') {
+        const verification = await paymongoService.verifyWalkInGCashPayment(order.booking_id);
+        await fetchOrder(true);
+        if (verification.status === 'paid') {
+          showAlert('Payment successful', 'PayMongo confirmed your GCash payment.', undefined, 'success');
+        } else if (verification.status === 'failed') {
+          showAlert('Payment not completed', 'The GCash payment was canceled or unsuccessful. You can try again.', undefined, 'warning');
+        } else {
+          showAlert('Payment processing', 'PayMongo is still processing the payment.', undefined, 'info');
+        }
+      } else {
+        showAlert('Payment processing', 'The GCash payment is still processing. Please check again shortly.', undefined, 'info');
+      }
+    } catch (error: any) {
+      showAlert(
+        'Unable to start GCash payment',
+        error?.response?.data?.message || error?.message || 'Please try again.',
+        undefined,
+        'error',
+      );
+    } finally {
+      setStartingGcashPayment(false);
+    }
+  };
+
+  const handleGcashWebViewNavigation = (url: string) => {
+    const isSuccess =
+      url.startsWith('https://example.com/success') ||
+      url.includes('Payment Successful') ||
+      (url.includes('success') && url.includes('payment'));
+    const isCanceled =
+      url.startsWith('https://example.com/cancel') ||
+      url.includes('cancel');
+    if (isSuccess || isCanceled) {
+      verifyGcashCheckout();
+    }
+  };
+
   return (
     <SafeAreaView style={styles.container}>
       <LinearGradient
@@ -377,7 +495,7 @@ const WalkInBookingDetails: React.FC<Props> = ({ route, navigation }) => {
         <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
           <Image source={require('../assets/img/icon/back.png')} style={styles.backIcon} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Order #{bookingId}</Text>
+        <Text style={styles.headerTitle}>Laundry Progress #{bookingId}</Text>
         <View style={{ width: 40 }} />
       </LinearGradient>
 
@@ -387,7 +505,7 @@ const WalkInBookingDetails: React.FC<Props> = ({ route, navigation }) => {
         <View style={styles.card}><Text>Order not found</Text></View>
       ) : status !== 'cancelled' && (
         <View style={styles.card}>
-          <Text style={styles.sectionTitle}>Walk-in Progress</Text>
+          <Text style={styles.sectionTitle}>Laundry Progress</Text>
           <View style={styles.stepperRow}>
             {steps.map((label, idx) => (
               <View key={label} style={styles.stepItem}>
@@ -424,29 +542,76 @@ const WalkInBookingDetails: React.FC<Props> = ({ route, navigation }) => {
         <Text style={styles.sectionTitle}>Order Details</Text>
         <View style={styles.row}><Text style={styles.label}>Shop</Text><Text style={styles.value}>{order.shop_name}</Text></View>
         <View style={styles.row}><Text style={styles.label}>Service</Text><Text style={styles.value}>{order.service_name || 'Not specified'}</Text></View>
-        <View style={styles.row}><Text style={styles.label}>Date</Text><Text style={styles.value}>{new Date(order.booking_date).toLocaleDateString()}</Text></View>
-        <View style={styles.row}><Text style={styles.label}>Amount</Text><Text style={styles.value}>₱{Number(order.total_amount).toFixed(2)}</Text></View>
-        {rescheduleRequest && (
-          <View style={styles.rescheduleStatus}>
-            <Text style={styles.label}>Reschedule Request</Text>
-            <Text style={styles.value}>{rescheduleRequest.status} - {formatDateOnly(rescheduleRequest.requested_date)}</Text>
+        <View style={styles.row}><Text style={styles.label}>Request date</Text><Text style={styles.value}>{new Date(order.booking_date).toLocaleDateString()}</Text></View>
+        <View style={styles.row}><Text style={styles.label}>Total amount</Text><Text style={styles.value}>{order.total_amount == null ? 'To be confirmed by shop' : `₱${Number(order.total_amount).toFixed(2)}`}</Text></View>
+        {/* Hide payment info when cancelled */}
+        {status !== 'cancelled' && hasConfirmedTotal && order.payment_method ? (
+          <View style={styles.row}><Text style={styles.label}>Payment</Text><Text style={styles.value}>{getPaymentMethodLabel(order.payment_method)} {order.payment_status ? `(${order.payment_status})` : ''}</Text></View>
+        ) : null}
+        {status !== 'cancelled' && hasConfirmedTotal && canSelectPaymentMethod && (
+          <View style={styles.paymentMethodSection}>
+            <Text style={styles.paymentMethodTitle}>
+              {order.payment_method ? 'Change payment method' : 'Choose payment method'}
+            </Text>
+            <View style={styles.paymentMethodOptions}>
+              {([
+                { key: 'cash' as const, label: 'Cash', description: 'Pay at the shop.' },
+                { key: 'online' as const, label: 'Online Payment', description: 'Choose an online payment provider.' },
+              ]).map(method => {
+                const isSelected = method.key === 'online'
+                  ? ['online', 'gcash'].includes((order.payment_method || '').toLowerCase())
+                  : order.payment_method === method.key;
+                return (
+                  <TouchableOpacity
+                    key={method.key}
+                    style={[
+                      styles.paymentMethodButton,
+                      isSelected && styles.paymentMethodButtonSelected,
+                      savingPaymentMethod && styles.paymentMethodButtonDisabled,
+                    ]}
+                    onPress={() => handleSelectPaymentMethod(method.key)}
+                    disabled={savingPaymentMethod}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: isSelected, disabled: savingPaymentMethod }}
+                  >
+                    <Text style={[styles.paymentMethodButtonTitle, isSelected && styles.paymentMethodButtonTitleSelected]}>
+                      {savingPaymentMethod && isSelected ? 'Saving…' : method.label}
+                    </Text>
+                    <Text style={[styles.paymentMethodDescription, isSelected && styles.paymentMethodDescriptionSelected]}>
+                      {method.description}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            {['online', 'gcash'].includes((order.payment_method || '').toLowerCase()) && (
+              <View style={styles.paymentProviderDropdown}>
+                <Text style={styles.paymentProviderLabel}>Online payment provider</Text>
+                <TouchableOpacity
+                  style={[styles.paymentProviderButton, startingGcashPayment && styles.paymentMethodButtonDisabled]}
+                  onPress={handleStartGcashPayment}
+                  disabled={startingGcashPayment || savingPaymentMethod}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: startingGcashPayment || savingPaymentMethod }}
+                >
+                  {startingGcashPayment ? (
+                    <ActivityIndicator size="small" color="#1d4ed8" />
+                  ) : null}
+                  <View style={styles.paymentProviderCopy}>
+                    <Text style={styles.paymentProviderTitle}>GCash via PayMongo</Text>
+                    <Text style={styles.paymentProviderDescription}>
+                      Pay the confirmed total securely through PayMongo.
+                    </Text>
+                  </View>
+                  <Text style={styles.paymentProviderChevron}>›</Text>
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
         )}
-        {/* Hide payment info when cancelled */}
-        {status !== 'cancelled' && order.payment_method ? (
-          <View style={styles.row}><Text style={styles.label}>Payment</Text><Text style={styles.value}>{order.payment_method?.toUpperCase()} {order.payment_status ? `(${order.payment_status})` : ''}</Text></View>
-        ) : null}
 
         {/* Actions */}
         <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
-          {status !== 'cancelled' && canReschedule && rescheduleRequest?.status !== 'Pending' && (
-            <TouchableOpacity
-              onPress={() => navigation.navigate('RescheduleBooking', { bookingId: order.booking_id })}
-              style={{ paddingVertical: 10, paddingHorizontal: 14, backgroundColor: '#2d79d1', borderRadius: 8 }}
-            >
-              <Text style={{ color: '#fff', fontWeight: '700' }}>Reschedule</Text>
-            </TouchableOpacity>
-          )}
           {status === 'pending' && (
             <TouchableOpacity
               onPress={handleCancel}
@@ -458,6 +623,47 @@ const WalkInBookingDetails: React.FC<Props> = ({ route, navigation }) => {
         </View>
       </View>
       )}
+
+      <Modal
+        visible={gcashCheckout !== null}
+        animationType="slide"
+        onRequestClose={verifyGcashCheckout}
+      >
+        <SafeAreaView style={styles.gcashModal}>
+          <View style={styles.gcashModalHeader}>
+            <TouchableOpacity
+              style={styles.gcashCloseButton}
+              onPress={verifyGcashCheckout}
+              disabled={verifyingGcashPayment}
+              accessibilityRole="button"
+              accessibilityLabel="Verify payment and close checkout"
+            >
+              <Text style={styles.gcashCloseText}>Close</Text>
+            </TouchableOpacity>
+            <Text style={styles.gcashModalTitle}>GCash via PayMongo</Text>
+            <View style={styles.gcashHeaderSpacer} />
+          </View>
+          {gcashCheckout ? (
+            <WebView
+              source={{ uri: gcashCheckout.redirectUrl }}
+              onNavigationStateChange={navigationState => handleGcashWebViewNavigation(navigationState.url || '')}
+              startInLoadingState
+              renderLoading={() => (
+                <View style={styles.gcashLoading}>
+                  <ActivityIndicator size="large" color="#137cbd" />
+                  <Text style={styles.gcashLoadingText}>Loading GCash checkout…</Text>
+                </View>
+              )}
+            />
+          ) : null}
+          {verifyingGcashPayment ? (
+            <View style={styles.gcashVerificationOverlay}>
+              <ActivityIndicator size="large" color="#fff" />
+              <Text style={styles.gcashVerificationText}>Verifying payment…</Text>
+            </View>
+          ) : null}
+        </SafeAreaView>
+      </Modal>
 
     </SafeAreaView>
   );
@@ -536,7 +742,6 @@ const styles = StyleSheet.create({
   reasonActions: { flexDirection: 'row', gap: 8 },
   secondaryModalButton: { borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, paddingVertical: 10, paddingHorizontal: 16 },
   secondaryModalButtonText: { color: '#334155', fontWeight: '700' },
-  rescheduleStatus: { backgroundColor: '#f0f9ff', padding: 10, borderRadius: 8, marginVertical: 4 },
   container: { flex: 1, backgroundColor: '#f8fafc' },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 35, paddingBottom: 15, paddingHorizontal: 15 },
   backButton: { padding: 8, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.2)' },
@@ -568,6 +773,33 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8 },
   label: { color: '#64748b', fontSize: 12 },
   value: { color: '#1e293b', fontWeight: '600' },
+  paymentMethodSection: { marginTop: 12, borderTopWidth: 1, borderTopColor: '#e2e8f0', paddingTop: 12 },
+  paymentMethodTitle: { color: '#1e293b', fontSize: 14, fontWeight: '700', marginBottom: 8 },
+  paymentMethodOptions: { gap: 8 },
+  paymentMethodButton: { borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 10, padding: 12, backgroundColor: '#fff' },
+  paymentMethodButtonSelected: { borderColor: '#2d79d1', backgroundColor: '#eff6ff' },
+  paymentMethodButtonDisabled: { opacity: 0.6 },
+  paymentMethodButtonTitle: { color: '#1e293b', fontSize: 14, fontWeight: '700' },
+  paymentMethodButtonTitleSelected: { color: '#1d4ed8' },
+  paymentMethodDescription: { color: '#64748b', fontSize: 12, marginTop: 3 },
+  paymentMethodDescriptionSelected: { color: '#1e40af' },
+  paymentProviderDropdown: { marginTop: 12, paddingLeft: 10, borderLeftWidth: 2, borderLeftColor: '#93c5fd' },
+  paymentProviderLabel: { color: '#475569', fontSize: 12, fontWeight: '700', marginBottom: 6 },
+  paymentProviderButton: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: '#bfdbfe', borderRadius: 10, padding: 12, backgroundColor: '#f8fbff' },
+  paymentProviderCopy: { flex: 1 },
+  paymentProviderTitle: { color: '#1e3a8a', fontSize: 14, fontWeight: '700' },
+  paymentProviderDescription: { color: '#64748b', fontSize: 12, marginTop: 3 },
+  paymentProviderChevron: { color: '#1d4ed8', fontSize: 24, lineHeight: 26 },
+  gcashModal: { flex: 1, backgroundColor: '#fff' },
+  gcashModalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 12, paddingHorizontal: 16, backgroundColor: '#2d79d1' },
+  gcashCloseButton: { width: 52, paddingVertical: 6 },
+  gcashCloseText: { color: '#fff', fontWeight: '700' },
+  gcashModalTitle: { flex: 1, color: '#fff', fontWeight: '700', fontSize: 16, textAlign: 'center' },
+  gcashHeaderSpacer: { width: 52 },
+  gcashLoading: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' },
+  gcashLoadingText: { marginTop: 8, color: '#334155' },
+  gcashVerificationOverlay: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(15, 23, 42, 0.72)' },
+  gcashVerificationText: { marginTop: 10, color: '#fff', fontWeight: '700' },
 });
 
 export default WalkInBookingDetails;

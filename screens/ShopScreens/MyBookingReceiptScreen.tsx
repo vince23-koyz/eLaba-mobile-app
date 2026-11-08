@@ -174,7 +174,7 @@ export default function MyBookingReceiptScreen({ route }: { route: MyBookingRece
               <Text style={styles.metaValue}>{receiptNumber}</Text>
             </View>
             <View style={styles.metaRow}>
-              <Text style={styles.metaLabel}>Schedule</Text>
+              <Text style={styles.metaLabel}>Request date</Text>
               <Text style={styles.metaValue}>{formattedDate}</Text>
             </View>
           </View>
@@ -211,19 +211,20 @@ export default function MyBookingReceiptScreen({ route }: { route: MyBookingRece
           <View style={styles.divider} />
 
           <View style={styles.totalRow}>
-            <Text style={styles.totalLabel}>Service Fee</Text>
+            <Text style={styles.totalLabel}>Estimated service price</Text>
             <Text style={styles.totalValue}>{formatCurrency(servicePrice)}</Text>
           </View>
           {pickUpFee > 0 && (
             <View style={styles.totalRow}>
-              <Text style={styles.totalLabel}>Pick-up Fee</Text>
+              <Text style={styles.totalLabel}>Estimated pick-up fee</Text>
               <Text style={styles.totalValue}>{formatCurrency(pickUpFee)}</Text>
             </View>
           )}
           <View style={[styles.totalRow, styles.grandTotalRow]}>
-            <Text style={styles.grandTotalLabel}>TOTAL</Text>
+            <Text style={styles.grandTotalLabel}>ESTIMATED TOTAL</Text>
             <Text style={styles.grandTotalValue}>{formatCurrency(total)}</Text>
           </View>
+          <Text style={styles.priceNote}>The shop will confirm the final price after weighing your laundry.</Text>
 
           <Text style={styles.footerMessage}>Thank you for booking with eLaba!</Text>
         </View>
@@ -422,6 +423,13 @@ const styles = StyleSheet.create({
     color: '#2d3b4f',
     fontSize: 15,
     fontWeight: '700',
+  },
+  priceNote: {
+    color: '#64748b',
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 10,
+    textAlign: 'center',
   },
   modalOverlay: {
     ...StyleSheet.absoluteFillObject,

@@ -27,6 +27,7 @@ import useShops from '../hook/useShops';
 import { api, API_ENDPOINTS, API_CONFIG } from '../config/api';
 import { getResponsiveValue } from '../utils/responsive';
 import { getApiErrorMessage } from '../utils/getApiErrorMessage';
+import { isShopOpenForBookings } from '../utils/shopAvailability';
 
 type HomeScreenNavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
@@ -67,6 +68,8 @@ export default function HomeScreen() {
     const favoriteOrder = Number(favoriteShopIds.has(b.shop_id)) - Number(favoriteShopIds.has(a.shop_id));
     return favoriteOrder || (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' });
   });
+  const openShops = sortedShops.filter((shop) => isShopOpenForBookings(shop.status));
+  const closedShops = sortedShops.filter((shop) => !isShopOpenForBookings(shop.status));
 
   useEffect(() => {
     let isCurrentCustomer = true;
@@ -335,7 +338,10 @@ useEffect(() => {
 
           {/* SECTION LABEL */}
           <View style={[styles.selectContainer, { marginTop: isTablet ? 34 : 30 }]}> 
-            <Text style={[styles.selectText, { fontSize: isTablet ? 22 : 18 }]}>Select Laundry Shops</Text>
+            <Text style={[styles.selectText, { fontSize: isTablet ? 22 : 18 }]}>Choose an Open Shop</Text>
+            <Text style={styles.shopSectionDescription}>
+              Open shops are ready to accept your laundry.
+            </Text>
           </View>
 
           {/* SHOP CARDS */}
@@ -381,19 +387,46 @@ useEffect(() => {
           ) : shops.length === 0 ? (
             <Text style={{ textAlign: 'center', marginTop: 10 }}>No shops available.</Text>
           ) : (
-            sortedShops.map((shop) => (
-              <ShopCard
-                key={shop.shop_id}
-                name={shop.name}
-                address={shop.address}
-                logo={shop.logo}
-                status={shop.status as any}
-                isFavorite={favoriteShopIds.has(shop.shop_id)}
-                favoriteDisabled={!favoritesLoaded || !customerId}
-                onToggleFavorite={() => toggleFavorite(shop.shop_id)}
-                onPress={() => navigation.navigate('ShopDetails', { shop_id: shop.shop_id })}
-              />
-            ))
+            <>
+              {openShops.length > 0 ? (
+                openShops.map((shop) => (
+                  <ShopCard
+                    key={shop.shop_id}
+                    name={shop.name}
+                    address={shop.address}
+                    logo={shop.logo}
+                    status={shop.status as any}
+                    isFavorite={favoriteShopIds.has(shop.shop_id)}
+                    favoriteDisabled={!favoritesLoaded || !customerId}
+                    onToggleFavorite={() => toggleFavorite(shop.shop_id)}
+                    onPress={() => navigation.navigate('ShopDetails', { shop_id: shop.shop_id })}
+                  />
+                ))
+              ) : (
+                <Text style={styles.emptyOpenShops}>
+                  No shops are open right now. You can still browse the closed shops below.
+                </Text>
+              )}
+
+              {closedShops.length > 0 && (
+                <View style={styles.closedShopsSection}>
+                  <Text style={styles.closedShopsTitle}>Closed Shops</Text>
+                  {closedShops.map((shop) => (
+                    <ShopCard
+                      key={shop.shop_id}
+                      name={shop.name}
+                      address={shop.address}
+                      logo={shop.logo}
+                      status={shop.status as any}
+                      isFavorite={favoriteShopIds.has(shop.shop_id)}
+                      favoriteDisabled={!favoritesLoaded || !customerId}
+                      onToggleFavorite={() => toggleFavorite(shop.shop_id)}
+                      onPress={() => navigation.navigate('ShopDetails', { shop_id: shop.shop_id })}
+                    />
+                  ))}
+                </View>
+              )}
+            </>
           )}
 
           {/* FADE EFFECT */}
@@ -528,6 +561,32 @@ const styles = StyleSheet.create({
   cardText: { fontSize: 13, fontWeight: '600', color: '#2c3e50' },
   selectContainer: { alignItems: 'center', marginTop: 30 },
   selectText: { color: '#221f1f', fontSize: 18, fontWeight: '600' },
+  shopSectionDescription: {
+    color: '#475569',
+    fontSize: 13,
+    marginTop: 6,
+    textAlign: 'center',
+    paddingHorizontal: 20,
+  },
+  emptyOpenShops: {
+    alignSelf: 'center',
+    color: '#475569',
+    fontSize: 14,
+    lineHeight: 20,
+    marginHorizontal: 24,
+    marginTop: 18,
+    textAlign: 'center',
+  },
+  closedShopsSection: {
+    marginTop: 22,
+  },
+  closedShopsTitle: {
+    color: '#64748b',
+    fontSize: 15,
+    fontWeight: '700',
+    marginBottom: 4,
+    textAlign: 'center',
+  },
   shopSkeletonCard: {
     width: '90%',
     maxWidth: 480,

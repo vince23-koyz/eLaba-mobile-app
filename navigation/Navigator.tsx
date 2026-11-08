@@ -11,6 +11,7 @@ import LoginScreen from '../screens/Auth/LoginScreen';
 import PasswordRecovery from '../screens/Auth/PasswordRecovery';
 import SignupScreen from '../screens/Auth/SignupScreen';
 import ShopDetails from '../screens/ShopScreens/ShopDetails';
+import LaundryRequestReviewScreen from '../screens/ShopScreens/LaundryRequestReviewScreen';
 import BookingScreen from '../screens/ShopScreens/BookingScreen';
 import ConfirmationScreen from '../screens/ShopScreens/ConfirmScreen';
 import BookingReceiptScreen from '../screens/ShopScreens/BookingReceiptScreen.tsx';
@@ -24,7 +25,7 @@ import ConvoScreen from '../screens/Messaging/ConvoScreen';
 // @ts-ignore - explicit extension for Metro/TS resolution
 import WalkInBookingDetails from '../screens/WalkInBookingDetails.tsx';
 import PickupBookingDetails from '../screens/PickupBookingDetails';
-import RescheduleBooking from '../screens/RescheduleBooking.tsx';
+import DeliveryBookingDetails from '../screens/DeliveryBookingDetails';
 import SettingsScreen from '../screens/SettingsScreen.tsx';
 import ChangePasswordScreen from '../screens/Auth/ChangePasswordScreen';
 
@@ -50,6 +51,12 @@ export type RootStackParamList = {
     useCreativeIcon?: boolean;
   };
   ShopDetails: { shop_id: number };
+  LaundryRequestReview: {
+    booking_type: 'Walk in' | 'Pick up';
+    shop_id: number;
+    shop_name: string;
+    shop_logo?: string | null;
+  };
   BookingService: { 
     type: 'Walk in' | 'Pick up'; 
     services: {
@@ -134,7 +141,7 @@ export type RootStackParamList = {
     servicePrice: number;
     estimatedWeightKg?: number;
     selectedDate: string;
-    payment: 'gcash' | 'cash' | 'cod';
+    payment: 'gcash' | 'cash' | 'cod' | 'online';
     pickUpFee: number;
     total: number;
     shop_name: string;
@@ -145,10 +152,10 @@ export type RootStackParamList = {
   MyProfile: undefined;
   EditProfile: undefined; 
   Transaction: { initialTab?: 'history' | 'refunds' } | undefined;
-  MyBookingScreen: undefined;
+  MyBookingScreen: { newRequestBookingId?: number } | undefined;
   WalkInBookingDetails: { bookingId: number };
   PickupBookingDetails: { bookingId: number };
-  RescheduleBooking: { bookingId: number };
+  DeliveryBookingDetails: { bookingId: number };
   Settings: undefined;
   ChangePassword: undefined;
 };
@@ -243,6 +250,11 @@ const Navigator = () => {
           component={ShopDetails} 
           options={{ headerShown: false }}
         />
+        <Stack.Screen
+          name="LaundryRequestReview"
+          component={LaundryRequestReviewScreen}
+          options={{ headerShown: false }}
+        />
         <Stack.Screen 
           name="BookingService"  
           component={BookingScreen} 
@@ -298,8 +310,8 @@ const Navigator = () => {
           options={{ headerShown: false }}
         />
         <Stack.Screen
-          name="RescheduleBooking"
-          component={RescheduleBooking}
+          name="DeliveryBookingDetails"
+          component={DeliveryBookingDetails}
           options={{ headerShown: false }}
         />
         <Stack.Screen

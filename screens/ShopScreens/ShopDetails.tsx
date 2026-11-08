@@ -10,7 +10,6 @@ import {
   StyleSheet, 
   FlatList, 
   RefreshControl,
-  ActivityIndicator,
   TouchableOpacity,
   Image,
   Modal,
@@ -21,6 +20,7 @@ import type { RootStackParamList } from '../../navigation/Navigator';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RouteProp } from '@react-navigation/native';
 import LinearGradient from 'react-native-linear-gradient';
+import { Truck } from 'lucide-react-native';
 
 import useShops from '../../hook/useShops';
 import useShopServices from '../../hook/useShopServices';
@@ -454,19 +454,16 @@ export default function ShopDetailsScreen() {
         }
       />
 
-      {/* Floating Book Now Button */}
-      {!servicesLoading && services.length > 0 && (
-        <TouchableOpacity 
-          style={[styles.floatingBtn, !isShopOpen && styles.floatingBtnClosed]} 
-          disabled={!isShopOpen}
-          onPress={() => {
-            setSelectedType('Walk in');
-            setModalVisible(true);
-          }}
-        >
-          <Text style={styles.floatingBtnText}>{isShopOpen ? 'Book Now' : 'Closed'}</Text>
-        </TouchableOpacity>
-      )}
+      {/* Floating laundry request button */}
+      <TouchableOpacity style={[styles.floatingBtn, !isShopOpen && styles.floatingBtnClosed]}
+        disabled={!isShopOpen}
+        onPress={() => {
+          setSelectedType('Walk in');
+          setModalVisible(true);
+        }}
+      >
+        <Text style={styles.floatingBtnText}>{isShopOpen ? 'Start Laundry Request' : 'Closed'}</Text>
+      </TouchableOpacity>
 
       {/* BOOKING TYPE MODAL */}
       <Modal
@@ -477,18 +474,43 @@ export default function ShopDetailsScreen() {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Select Booking Type</Text>
+            <Text style={styles.modalTitle}>Select Request Type</Text>
 
             {bookingTypes.map(type => (
               <TouchableOpacity 
                 key={type} 
-                style={styles.radioRow}
+                style={[
+                  styles.requestTypeOption,
+                  selectedType === type && styles.requestTypeOptionSelected,
+                ]}
                 onPress={() => setSelectedType(type as 'Walk in' | 'Pick up')}
+                accessibilityRole="button"
+                accessibilityState={{ selected: selectedType === type }}
               >
-                <View style={[styles.radioOuter, selectedType === type && styles.radioOuterActive]}>
-                  {selectedType === type && <View style={styles.radioInner} />}
+                <View style={[
+                  styles.requestTypeIcon,
+                  selectedType === type && styles.requestTypeIconSelected,
+                ]}>
+                  {type === 'Walk in'
+                    ? (
+                      <Image
+                        source={require('../../assets/img/icon/walk-in.png')}
+                        style={[
+                          styles.walkInRequestIcon,
+                          { tintColor: selectedType === type ? '#147beaff' : '#64748b' },
+                        ]}
+                        resizeMode="contain"
+                        accessibilityLabel="Walk-in"
+                      />
+                    )
+                    : <Truck size={21} color={selectedType === type ? '#147beaff' : '#64748b'} />}
                 </View>
-                <Text style={styles.radioText}>{type}</Text>
+                <Text style={[
+                  styles.requestTypeText,
+                  selectedType === type && styles.requestTypeTextSelected,
+                ]}>
+                  {type === 'Walk in' ? 'Walk-in' : 'Pickup'}
+                </Text>
               </TouchableOpacity>
             ))}
 
@@ -500,21 +522,25 @@ export default function ShopDetailsScreen() {
                 <Text style={styles.modalBtnText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity 
-                style={[styles.modalBtn, { backgroundColor: isShopOpen ? '#007bff' : '#9ca3af' }]}
-                disabled={!isShopOpen}
+                style={[styles.modalBtn, { backgroundColor: isShopOpen && selectedType ? '#007bff' : '#9ca3af' }]}
+                disabled={!isShopOpen || !selectedType}
                   onPress={() => {
                     if (selectedType && isShopOpen) {
                       setModalVisible(false);
-                      navigation.navigate('BookingService', {
-                        type: selectedType,
+                      navigation.navigate('LaundryRequestReview', {
+                        booking_type: selectedType,
                         shop_id,
                         shop_name: shopName,
-                        services,
+                        shop_logo: shop.logo
+                          ? shop.logo.startsWith('http')
+                            ? shop.logo
+                            : `${API_CONFIG.BASE_ORIGIN}${shop.logo}`
+                          : null,
                       });
                     }
                   }}
                 >
-                <Text style={styles.modalBtnText}>Proceed</Text>
+                <Text style={styles.modalBtnText}>Continue</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -1028,33 +1054,44 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     letterSpacing: 0.3,
   },
-  radioRow: { 
-    flexDirection: 'row', 
-    alignItems: 'center', 
-    marginBottom: 18,
-    paddingVertical: 8,
-  },
-  radioOuter: {
-    width: 24, 
-    height: 24,
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: '#ddd',
-    justifyContent: 'center',
+  requestTypeOption: {
+    flexDirection: 'row',
     alignItems: 'center',
-    marginRight: 12
+    justifyContent: 'flex-start',
+    marginBottom: 12,
+    minHeight: 76,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+    borderRadius: 14,
+    backgroundColor: '#fff',
   },
-  radioOuterActive: { borderColor: '#007bff' },
-  radioInner: { 
-    width: 12, 
-    height: 12, 
-    backgroundColor: '#007bff', 
-    borderRadius: 6 
+  requestTypeOptionSelected: {
+    borderColor: '#147beaff',
+    backgroundColor: '#f3f8ff',
   },
-  radioText: { 
+  requestTypeIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: '#f1f5f9',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  walkInRequestIcon: { width: 24, height: 24 },
+  requestTypeIconSelected: {
+    backgroundColor: '#e4efff',
+  },
+  requestTypeText: {
     fontSize: 16, 
     color: '#333',
     fontWeight: '500',
+    textAlign: 'left',
+  },
+  requestTypeTextSelected: {
+    color: '#145ca8',
+    fontWeight: '700',
   },
   modalActions: { 
     flexDirection: 'row', 

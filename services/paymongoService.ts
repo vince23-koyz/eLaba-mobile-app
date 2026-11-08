@@ -1,6 +1,11 @@
 // services/paymongoService.ts
 // Hybrid PayMongo client: works with backend mock or real modes.
-import { api, API_ENDPOINTS } from '../config/api';
+import {
+  api,
+  API_ENDPOINTS,
+  createWalkInGCashPaymentRequest,
+  verifyWalkInGCashPaymentRequest,
+} from '../config/api';
 
 // Types maintained for implementation
 export interface GCashPaymentResponse {
@@ -29,6 +34,35 @@ class PayMongoService {
     const res = await api.post(API_ENDPOINTS.PAYMENTS.GCASH.CREATE, payload);
     if (!res.data.success) throw new Error(res.data.message || 'Failed to create payment');
     return res.data.data;
+  }
+
+  async createWalkInGCashPayment(
+    bookingId: number,
+    amount: number,
+    description: string,
+    customerInfo: { name: string; email: string; phone: string },
+  ) {
+    const response = await createWalkInGCashPaymentRequest(bookingId, {
+      amount,
+      description,
+      customerInfo,
+    });
+    if (!response.data?.success) {
+      throw new Error(response.data?.message || 'Failed to create GCash payment.');
+    }
+    return response.data.data;
+  }
+
+  async verifyWalkInGCashPayment(bookingId: number) {
+    const response = await verifyWalkInGCashPaymentRequest(bookingId);
+    if (!response.data?.success) {
+      throw new Error(response.data?.message || 'Unable to verify GCash payment.');
+    }
+    return response.data as {
+      status: 'paid' | 'processing' | 'failed';
+      payment_method: string;
+      payment_status: string;
+    };
   }
 
   async checkPaymentStatus(paymentIntentId: string) {

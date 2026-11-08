@@ -282,7 +282,7 @@ export default function ConfirmationScreen({ route }: { route: ConfirmationRoute
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         <View style={styles.confirmCard}>
-          <Text style={styles.reviewPrompt}>Please review your booking details</Text>
+          <Text style={styles.reviewPrompt}>Review your laundry request</Text>
 
           {/* Customer Info */}
           <View style={styles.infoRow}>
@@ -300,21 +300,17 @@ export default function ConfirmationScreen({ route }: { route: ConfirmationRoute
             <Text style={styles.infoValue}>{shop_name ? shop_name : 'N/A'}</Text>
           </View>
           <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Booking Type</Text>
-            <Text style={styles.infoValue}>{booking_type}</Text>
+            <Text style={styles.infoLabel}>Service type</Text>
+            <Text style={styles.infoValue}>{isPickupBooking ? 'Pickup & delivery' : 'Walk-in'}</Text>
           </View>
           <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>Service</Text>
             <Text style={styles.infoValue}>{serviceName}</Text>
           </View>
           <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Schedule Date</Text>
-            <Text style={styles.infoValue}>{new Date(selectedDate).toDateString()}</Text>
-          </View>
-          <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>Payment</Text>
             <Text style={styles.infoValue}>
-              {payment.toUpperCase()}
+              {payment === 'cash' ? 'Cash at the shop' : payment === 'cod' ? 'Cash on delivery' : payment.toUpperCase()}
               {paymentStatus === 'paid' && payment === 'gcash' && (
                 <Text style={{ color: '#28a745', fontWeight: '700' }}> ✓ PAID</Text>
               )}
@@ -322,21 +318,32 @@ export default function ConfirmationScreen({ route }: { route: ConfirmationRoute
           </View>
           <View style={styles.divider} />
 
+          {isPickupBooking && (
+            <View style={styles.estimateNotice}>
+              <Text style={styles.estimateNoticeTitle}>Pickup & delivery estimates</Text>
+              <Text style={styles.estimateNoticeText}>Pickup time: To be confirmed by the shop</Text>
+              <Text style={styles.estimateNoticeText}>Delivery time: To be estimated after weighing</Text>
+            </View>
+          )}
+
           {/* Price Breakdown */}
           <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Service Fee</Text>
+            <Text style={styles.infoLabel}>Estimated service price</Text>
             <Text style={styles.infoValue}>₱{servicePrice}</Text>
           </View>
           {pickUpFee > 0 && (
             <View style={styles.infoRow}>
-              <Text style={styles.infoLabel}>Pick-up Fee</Text>
+              <Text style={styles.infoLabel}>Estimated pick-up fee</Text>
               <Text style={styles.infoValue}>₱{pickUpFee}</Text>
             </View>
           )}
           <View style={styles.totalRow}>
-            <Text style={styles.totalLabel}>TOTAL</Text>
+            <Text style={styles.totalLabel}>ESTIMATED TOTAL</Text>
             <Text style={styles.totalValue}>₱{total}</Text>
           </View>
+          <Text style={styles.estimateNoticeText}>
+            The shop will weigh your laundry and confirm the final price before payment.
+          </Text>
           <View style={styles.divider} />
 
           {/* Status Banner for GCash Payments */}
@@ -383,7 +390,7 @@ export default function ConfirmationScreen({ route }: { route: ConfirmationRoute
                   </View>
                 ) : (
                   <Text style={styles.confirmText}>
-                    {payment === 'gcash' && paymentStatus !== 'paid' ? 'Proceed to Payment' : (paymentStatus === 'paid' ? 'Complete Booking' : 'Confirm Booking')}
+                    {payment === 'gcash' && paymentStatus !== 'paid' ? 'Proceed to Payment' : (paymentStatus === 'paid' ? 'Complete Booking' : 'Send Laundry Request')}
                   </Text>
                 )}
               </LinearGradient>
@@ -564,6 +571,26 @@ const styles = StyleSheet.create({
     fontSize: 20,
     color: "#007bff",
     fontWeight: "700",
+  },
+  estimateNotice: {
+    backgroundColor: '#eff6ff',
+    borderColor: '#bfdbfe',
+    borderRadius: 10,
+    borderWidth: 1,
+    marginBottom: 14,
+    padding: 12,
+  },
+  estimateNoticeTitle: {
+    color: '#1e3a8a',
+    fontSize: 14,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
+  estimateNoticeText: {
+    color: '#475569',
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 4,
   },
   actionRow: {
     flexDirection: 'row',

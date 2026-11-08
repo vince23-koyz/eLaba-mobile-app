@@ -116,6 +116,14 @@ export default function ShopCard({
             <View style={styles.decorativeCircle2} />
           </LinearGradient>
         )}
+        {!isActive && (
+          <View
+            pointerEvents="none"
+            style={styles.closedBannerOverlay}
+            accessibilityElementsHidden
+            importantForAccessibility="no"
+          />
+        )}
         
         {/* Enhanced Book Button */}
         {isActive && (
@@ -160,10 +168,14 @@ export default function ShopCard({
       </View>
 
       {/* Content Section */}
-      <View style={styles.contentSection}>
+      <View style={[styles.contentSection, !isActive && styles.closedContentSection]}>
         <View style={styles.shopInfo}>
           <View style={styles.shopNameContainer}>
-            <Text style={styles.shopName} numberOfLines={1} ellipsizeMode="tail">
+            <Text
+              style={[styles.shopName, !isActive && styles.closedShopName]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
               {name}
             </Text>
             {onToggleFavorite && (
@@ -193,7 +205,7 @@ export default function ShopCard({
               <View style={styles.locationIconContainer}>
                 <Text style={styles.locationIcon}>📍</Text>
               </View>
-              <Text style={styles.address}>
+              <Text style={[styles.address, !isActive && styles.closedAddress]}>
                 {address}
               </Text>
             </View>
@@ -203,7 +215,7 @@ export default function ShopCard({
       
       {/* Bottom accent line */}
       <LinearGradient
-        colors={['#667eea', '#764ba2']}
+        colors={isActive ? ['#667eea', '#764ba2'] : ['#9ca3af', '#6b7280']}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 0 }}
         style={styles.bottomAccent}
@@ -244,6 +256,11 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
+  },
+  closedBannerOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(17, 24, 39, 0.38)',
+    zIndex: 2,
   },
   bannerPlaceholder: {
     width: '100%',
@@ -460,6 +477,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 11,
     backgroundColor: '#ffffff',
+  },
+  closedContentSection: {
+    backgroundColor: '#f1f3f5',
+  },
+  closedShopName: {
+    color: '#596273',
+  },
+  closedAddress: {
+    color: '#8a929e',
   },
   shopInfo: {
     alignItems: 'flex-start',
