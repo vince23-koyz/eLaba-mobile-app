@@ -51,6 +51,11 @@ const isSubmittedRescheduleNotification = (notification: NotificationItem) =>
 const isDeclinedBookingNotification = (notification: NotificationItem) =>
   notification.title.trim().toLowerCase() === 'booking declined';
 
+const isPickupRequestConfirmedNotification = (title: string) => {
+  const value = title.trim().toLowerCase();
+  return value.includes('pickup') && value.includes('request') && value.includes('confirmed');
+};
+
 const getDeclinedBookingMessageParts = (message: string) => {
   const match = message.match(/^(.*?)(?:\s+|\n+)+Reason:\s*(.*)$/is);
   return {
@@ -316,25 +321,35 @@ export default function NotificationScreen({ navigation }: Props) {
   const rootNav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const CheckProgress = async (notif: NotificationItem) => {
     const title = (notif.title || '').toLowerCase();
-    if (notif.booking_id && (title.includes('booking') || title.includes('confirm') || title.includes('progress') || title.includes('reschedule') || getNotificationType(title) === 'delivery')) {
+    const bookingId = Number(notif.booking_id);
+    if (Number.isSafeInteger(bookingId) && bookingId > 0) {
       try {
-        const response = await api.get(`${API_ENDPOINTS.BOOKINGS.BASE}/${notif.booking_id}`);
+        const response = await api.get(`${API_ENDPOINTS.BOOKINGS.BASE}/${bookingId}`);
         const booking = response?.data?.booking_id ? response.data : response?.data?.data;
         const bookingType = (booking?.booking_type || '').toLowerCase();
+        const progressParams = {
+          bookingId,
+          ...(Number(booking?.shop_id) > 0 ? {
+            shopId: Number(booking.shop_id),
+            shopAdminId: booking.shop_admin_id,
+            shopName: booking.shop_name,
+            shopLogo: booking.shop_logo,
+          } : {}),
+        };
         if (title.includes('delivery') && !title.includes('pickup')) {
-          rootNav.navigate('DeliveryBookingDetails', { bookingId: notif.booking_id });
+          rootNav.navigate('DeliveryBookingDetails', progressParams);
         } else if (bookingType === 'pick up' || bookingType === 'pickup') {
-          rootNav.navigate('PickupBookingDetails', { bookingId: notif.booking_id });
+          rootNav.navigate('PickupBookingDetails', progressParams);
         } else {
-          rootNav.navigate('WalkInBookingDetails', { bookingId: notif.booking_id });
+          rootNav.navigate('WalkInBookingDetails', { bookingId });
         }
       } catch {
         if (title.includes('delivery') && !title.includes('pickup')) {
-          rootNav.navigate('DeliveryBookingDetails', { bookingId: notif.booking_id });
+          rootNav.navigate('DeliveryBookingDetails', { bookingId });
         } else if (getNotificationType(title) === 'delivery') {
-          rootNav.navigate('PickupBookingDetails', { bookingId: notif.booking_id });
+          rootNav.navigate('PickupBookingDetails', { bookingId });
         } else {
-          rootNav.navigate('WalkInBookingDetails', { bookingId: notif.booking_id });
+          rootNav.navigate('WalkInBookingDetails', { bookingId });
         }
       }
     } else {
@@ -519,7 +534,13 @@ export default function NotificationScreen({ navigation }: Props) {
                         </View>
                       ) : (
                         <Image
-                          source={notificationIcons[getNotificationType(notification.title)] || notificationIcons.service}
+                          source={
+                            notificationIcons[
+                              isPickupRequestConfirmedNotification(notification.title)
+                                ? 'booking'
+                                : getNotificationType(notification.title)
+                            ] || notificationIcons.service
+                          }
                           style={styles.cardIcon}
                         />
                       )}

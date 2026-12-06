@@ -30,7 +30,6 @@ export default function ShopCard({
   const { width } = useWindowDimensions();
   const cardWidth = Math.min(width * 0.9, 480);
   const bannerHeight = getResponsiveValue(width, 120, 136, 148, 172);
-  const buttonPadding = getResponsiveValue(width, 8, 10, 12, 14);
   // Construct logo URL: if already absolute, use as-is; else prefix backend base
   const logoUrl = logo
     ? (logo.startsWith('http') ? logo : `${API_CONFIG.BASE_ORIGIN}${logo}`)
@@ -122,49 +121,35 @@ export default function ShopCard({
             style={styles.closedBannerOverlay}
             accessibilityElementsHidden
             importantForAccessibility="no"
-          />
-        )}
-        
-        {/* Enhanced Book Button */}
-        {isActive && (
-          <TouchableOpacity
-            style={[styles.bookButton, { paddingHorizontal: buttonPadding, paddingVertical: buttonPadding * 0.7 }]}
-            onPress={onPress}
-            activeOpacity={0.8}
           >
-            <LinearGradient
-              colors={['#4facfe', '#00f2fe']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.bookButtonGradient}
-            >
-              <Text style={styles.bookButtonText}>Book</Text>
-            </LinearGradient>
-          </TouchableOpacity>
+            <Text style={styles.closedBannerLabel}>CLOSED</Text>
+          </View>
         )}
         
         {/* Status indicator */}
-        <Animated.View
-          style={[
-            styles.statusIndicator,
-            {
-              backgroundColor: indicatorBg,
-              borderColor: glowAnim.interpolate({
-                inputRange: [0, 1],
-                outputRange: ['rgba(255,255,255,0.35)', 'rgba(255,255,255,0.95)'],
-              }),
-              shadowColor: isActive ? '#ffffff' : '#000000',
-              shadowOpacity: isActive ? glowAnim.interpolate({
-                inputRange: [0, 1],
-                outputRange: [0.2, 0.7],
-              }) : 0.2,
-              shadowRadius: isActive ? 6 : 4,
-            },
-          ]}
-        >
-          <View style={styles.statusDot} />
-          <Text style={styles.statusText}>{indicatorText}</Text>
-        </Animated.View>
+        {isActive && (
+          <Animated.View
+            style={[
+              styles.statusIndicator,
+              {
+                backgroundColor: indicatorBg,
+                borderColor: glowAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: ['rgba(255,255,255,0.35)', 'rgba(255,255,255,0.95)'],
+                }),
+                shadowColor: '#ffffff',
+                shadowOpacity: glowAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0.2, 0.7],
+                }),
+                shadowRadius: 6,
+              },
+            ]}
+          >
+            <View style={styles.statusDot} />
+            <Text style={styles.statusText}>{indicatorText}</Text>
+          </Animated.View>
+        )}
       </View>
 
       {/* Content Section */}
@@ -261,6 +246,18 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(17, 24, 39, 0.38)',
     zIndex: 2,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  closedBannerLabel: {
+    color: '#ffffff',
+    fontSize: 20,
+    fontWeight: '800',
+    letterSpacing: 1.5,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: 'rgba(17, 24, 39, 0.62)',
   },
   bannerPlaceholder: {
     width: '100%',
@@ -411,36 +408,6 @@ const styles = StyleSheet.create({
     borderRadius: 50,
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
     zIndex: 1,
-  },
-  
-  // Enhanced Book Button Styles
-  bookButton: {
-    position: 'absolute',
-    top: 16,
-    right: 16,
-    borderRadius: 25,
-    shadowColor: '#4facfe',
-    shadowOffset: {
-      width: 0,
-      height: 4,
-    },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 6,
-    zIndex: 3,
-  },
-  bookButtonGradient: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 25,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  bookButtonText: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '700',
-    letterSpacing: 0.5,
   },
   
   // Status Indicator Styles

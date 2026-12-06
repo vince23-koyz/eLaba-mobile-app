@@ -351,7 +351,7 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
       setCreatedBookingId(bookingId);
       showAlert(
         'Request submitted',
-        `Request #${bookingId} is pending shop review.`,
+        `Request #${bookingId} has been submitted. Please wait for a notification from the shop or check My Bookings for updates.`,
         [
           {
             text: 'Go to Home',

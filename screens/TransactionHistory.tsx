@@ -1,15 +1,13 @@
-import { Animated, Easing, StyleSheet, Text, View, ScrollView, TouchableOpacity, Image, ActivityIndicator, RefreshControl } from 'react-native'
+import { Animated, Easing, StyleSheet, Text, View, ScrollView, TouchableOpacity, Image, RefreshControl, TextInput, type StyleProp, type TextStyle } from 'react-native'
 import React, { useEffect, useState, useCallback, useRef } from 'react'
 import LinearGradient from 'react-native-linear-gradient'
-import { useNavigation, useRoute } from '@react-navigation/native';
-import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/Navigator';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, API_ENDPOINTS } from '../config/api';
 import { useUserData } from '../hook/useUserData';
-import socketService from '../services/socketService';
-
-type TransactionRoute = NativeStackScreenProps<RootStackParamList, 'Transaction'>['route'];
+import { Icons } from '../components/Icons';
 
 type Order = {
   booking_id: number;
@@ -24,22 +22,63 @@ type Order = {
   service_name?: string;
   payment_method?: string;
   payment_status?: string;
-  refund_id?: number;
-  refund_amount?: number;
-  refund_status?: string;
   date?: string; // payment date
 };
 
+function HighlightedText({
+  text,
+  query,
+  style,
+  numberOfLines,
+}: {
+  text: string;
+  query: string;
+  style?: StyleProp<TextStyle>;
+  numberOfLines?: number;
+}) {
+  const normalizedQuery = query.trim();
+  if (!normalizedQuery) {
+    return <Text style={style} numberOfLines={numberOfLines}>{text}</Text>;
+  }
+
+  const lowerText = text.toLowerCase();
+  const lowerQuery = normalizedQuery.toLowerCase();
+  const parts: React.ReactNode[] = [];
+  let startIndex = 0;
+  let matchIndex = lowerText.indexOf(lowerQuery);
+
+  while (matchIndex >= 0) {
+    if (matchIndex > startIndex) {
+      parts.push(text.slice(startIndex, matchIndex));
+    }
+    parts.push(
+      <Text key={`${matchIndex}-${text}`} style={styles.searchHighlight}>
+        {text.slice(matchIndex, matchIndex + normalizedQuery.length)}
+      </Text>
+    );
+    startIndex = matchIndex + normalizedQuery.length;
+    matchIndex = lowerText.indexOf(lowerQuery, startIndex);
+  }
+
+  if (startIndex < text.length) {
+    parts.push(text.slice(startIndex));
+  }
+
+  return (
+    <Text style={style} numberOfLines={numberOfLines}>
+      {parts}
+    </Text>
+  );
+}
+
 export default function TransactionHistory() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const route = useRoute<TransactionRoute>();
   const [orders, setOrders] = useState<Order[]>([]);
-  const [refundStatusErrors, setRefundStatusErrors] = useState<Record<number, string>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [customerId, setCustomerId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'history' | 'refunds'>(route.params?.initialTab || 'history');
+  const [searchQuery, setSearchQuery] = useState('');
   const shimmerAnim = useRef(new Animated.Value(0)).current;
   const shimmerTranslate = shimmerAnim.interpolate({
     inputRange: [0, 1],
@@ -73,38 +112,11 @@ export default function TransactionHistory() {
       setError(null);
       const res = await api.get(API_ENDPOINTS.BOOKINGS.BASE, { params: { customer_id: customerId } });
       const list: Order[] = Array.isArray(res.data) ? res.data : [];
-      const visibleOrders = list.filter(order => (order.booking_status || '').trim().toLowerCase() !== 'pending');
-      const refundsToSync = visibleOrders.filter(order =>
-        order.refund_id && ['pending', 'processing'].includes((order.refund_status || '').toLowerCase())
-      );
-      const syncResults = await Promise.all(refundsToSync.map(async order => {
-        try {
-          const statusResponse = await api.get(
-            API_ENDPOINTS.PAYMENTS.REFUND_STATUS(order.booking_id, customerId)
-          );
-          return { bookingId: order.booking_id, status: statusResponse.data?.refund?.status, error: null };
-        } catch (syncError: any) {
-          return {
-            bookingId: order.booking_id,
-            status: null,
-            error: syncError.response?.data?.message || 'Unable to verify payment status with PayMongo.'
-          };
-        }
-      }));
-      const syncedStatuses = new Map(
-        syncResults
-          .filter((result): result is { bookingId: number; status: string; error: null } => Boolean(result.status))
-          .map(result => [result.bookingId, result.status])
-      );
-      setRefundStatusErrors(Object.fromEntries(
-        syncResults
-          .filter((result): result is { bookingId: number; status: null; error: string } => Boolean(result.error))
-          .map(result => [result.bookingId, result.error])
-      ));
-      setOrders(visibleOrders.map(order => ({
-        ...order,
-        refund_status: syncedStatuses.get(order.booking_id) || order.refund_status,
-      })));
+      const historyOrders = list.filter(order => {
+        const status = (order.booking_status || '').trim().toLowerCase();
+        return status === 'completed' || status === 'cancelled';
+      });
+      setOrders(historyOrders);
       if (!Array.isArray(res.data)) {
         setError('Failed to load transactions');
       }
@@ -119,33 +131,6 @@ export default function TransactionHistory() {
   useEffect(() => {
     fetchOrders();
   }, [fetchOrders]);
-
-  useEffect(() => {
-    const hasActiveRefund = orders.some(order =>
-      ['pending', 'processing'].includes((order.refund_status || '').toLowerCase())
-    );
-    if (activeTab !== 'refunds' || !hasActiveRefund) return;
-
-    const intervalId = setInterval(() => fetchOrders(false), 12000);
-    return () => clearInterval(intervalId);
-  }, [activeTab, fetchOrders, orders]);
-
-  useEffect(() => {
-    if (!customerId) return;
-    if (!socketService.isConnected()) {
-      socketService.connect(String(customerId), 'customer');
-    }
-
-    const refreshForRefundUpdate = (payload: { bookingId?: number; booking_id?: number }) => {
-      const bookingId = payload.bookingId ?? payload.booking_id;
-      if (!bookingId || orders.some((order) => order.booking_id === bookingId)) {
-        fetchOrders();
-      }
-    };
-
-    socketService.onRefundUpdated(refreshForRefundUpdate);
-    return () => socketService.offRefundUpdated();
-  }, [customerId, fetchOrders, orders]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -174,14 +159,17 @@ export default function TransactionHistory() {
     return Number.isNaN(t) ? 0 : t;
   };
   const sortedOrders = [...orders].sort((a, b) => getTime(b) - getTime(a));
-  const refundableOrders = orders.filter((order) =>
-    (order.booking_status || '').toLowerCase() === 'cancelled' &&
-    (order.payment_method || '').toLowerCase() === 'gcash' &&
-    (
-      ['paid', 'success', 'succeeded', 'completed'].includes((order.payment_status || '').toLowerCase()) ||
-      Boolean(order.refund_id)
-    )
-  );
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const filteredOrders = sortedOrders.filter(order => {
+    if (!normalizedSearch) return true;
+    return [
+      String(order.booking_id),
+      order.shop_name,
+      order.service_name,
+      order.booking_type,
+      order.booking_status,
+    ].some(value => String(value || '').toLowerCase().includes(normalizedSearch));
+  });
 
   return (
     <ScrollView
@@ -201,15 +189,20 @@ export default function TransactionHistory() {
           </TouchableOpacity>
           <Text style={styles.title}>Transaction History</Text>
         </View>
-        <View style={styles.toggleContainer}>
-          <TouchableOpacity style={[styles.toggleButton, activeTab === 'history' && styles.toggleButtonActive]} onPress={() => setActiveTab('history')}>
-            <Text style={[styles.toggleText, activeTab === 'history' && styles.toggleTextActive]}>History</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={[styles.toggleButton, activeTab === 'refunds' && styles.toggleButtonActive]} onPress={() => setActiveTab('refunds')}>
-            <Text style={[styles.toggleText, activeTab === 'refunds' && styles.toggleTextActive]}>Refunds</Text>
-          </TouchableOpacity>
-        </View>
         <View style={styles.form}>
+          <View style={styles.searchContainer}>
+            <Icons.Search size={18} color="#64748b" />
+            <TextInput
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Search booking history"
+              placeholderTextColor="#94a3b8"
+              style={styles.searchInput}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+            />
+          </View>
           {loading ? (
             <View style={styles.skeletonList}>
               {Array.from({ length: 6 }).map((_, index) => (
@@ -261,59 +254,19 @@ export default function TransactionHistory() {
                 </View>
               ))}
             </View>
-          ) : activeTab === 'refunds' ? (
-            refundableOrders.length === 0 ? (
-              <View style={styles.emptyState}>
-                <Text style={styles.emptyTitle}>No refunds yet</Text>
-                <Text style={styles.emptyText}>Refund requests for cancelled GCash bookings will appear here.</Text>
-              </View>
-            ) : refundableOrders.map((order) => {
-              const refundStatus = (order.refund_status || '').toLowerCase();
-              const hasRefundRecord = ['pending', 'processing', 'succeeded', 'failed', 'cancelled'].includes(refundStatus);
-              const verificationError = refundStatusErrors[order.booking_id];
-              const refundLabel = verificationError
-                ? 'UNABLE TO VERIFY PAYMENT STATUS - PULL TO RETRY'
-                : refundStatus === 'cancelled'
-                ? 'PAYMENT NOT COMPLETED - NO REFUND DUE'
-                : refundStatus === 'pending' && !['paid', 'success', 'succeeded', 'completed'].includes((order.payment_status || '').toLowerCase())
-                  ? 'REFUND QUEUED - WAITING FOR PAYMENT CONFIRMATION'
-                  : refundStatus === 'succeeded'
-                    ? 'REFUNDED'
-                    : `REFUND ${refundStatus.toUpperCase()}`;
-              return (
-                <View key={order.booking_id} style={styles.refundCard}>
-                  <View style={styles.shopHeaderFull}>
-                    <Text style={styles.shopName}>{order.shop_name}</Text>
-                    <Text style={styles.refundCancelled}>CANCELLED</Text>
-                  </View>
-                  <View style={styles.cardContent}>
-                    <Text style={styles.customer}>Booking #{order.booking_id}</Text>
-                    <View style={styles.row}>
-                      <Text style={styles.service}>{order.service_name || 'Laundry service'}</Text>
-                      <Text style={styles.total}>{formatAmount(order.total_amount)}</Text>
-                    </View>
-                    {hasRefundRecord ? (
-                      <View style={styles.refundStatusBox}>
-                        <Text style={styles.refundStatusText}>{refundLabel}</Text>
-                      </View>
-                    ) : (
-                      <View style={styles.refundStatusBox}>
-                        <Text style={styles.refundStatusText}>REFUND STATUS UPDATING</Text>
-                      </View>
-                    )}
-                  </View>
-                </View>
-              );
-            })
-          ) : orders.length === 0 ? (
+          ) : filteredOrders.length === 0 ? (
             <View style={{ padding: 20, alignItems: 'center' }}>
               <Text style={{ color: '#64748b' }}>
-                {error ? 'Unable to load transactions.' : 'You don’t have any transactions yet.'}
+                {error
+                  ? 'Unable to load transactions.'
+                  : normalizedSearch
+                    ? 'No matching history found.'
+                    : 'You don’t have any completed or cancelled bookings yet.'}
               </Text>
               {error ? <Text style={{ color: '#ff4d4f', marginTop: 8 }}>{error}</Text> : null}
             </View>
           ) : (
-            sortedOrders.map(tx => {
+            filteredOrders.map(tx => {
               const status = (tx.booking_status || '').toLowerCase();
               let statusStyle = styles.statusPending;
               let statusLabel = tx.booking_status || 'Pending';
@@ -331,22 +284,53 @@ export default function TransactionHistory() {
               return (
                 <TouchableOpacity key={tx.booking_id} style={styles.transactionCard} activeOpacity={0.8}>
                   <View style={styles.shopHeaderFull}>
-                    <Text style={styles.shopName}>{tx.shop_name}</Text>
+                    <HighlightedText
+                      text={tx.shop_name}
+                      query={searchQuery}
+                      style={styles.shopName}
+                      numberOfLines={1}
+                    />
                     <Text style={styles.date}>{formatDate(getScheduledDate(tx))}</Text>
                   </View>
                   <View style={styles.cardContent}>
-                    <Text style={styles.customer}>{customerFullName || 'Customer'}</Text>
+                    <HighlightedText
+                      text={customerFullName || 'Customer'}
+                      query={searchQuery}
+                      style={styles.customer}
+                    />
                     <View style={styles.row}>
-                      <Text style={styles.service}>Service: {tx.service_name || '—'}</Text>
+                      <Text style={styles.service}>
+                        Service:{' '}
+                        <HighlightedText
+                          text={tx.service_name || '—'}
+                          query={searchQuery}
+                          style={styles.service}
+                        />
+                      </Text>
                       <Text style={styles.total}>Total: {formatAmount(tx.total_amount)}</Text>
                     </View>
                     <View style={styles.row}>
                       {status === 'cancelled' ? (
-                        <Text style={styles.pickup}>{tx.booking_type || 'Booking'}</Text>
+                        <HighlightedText
+                          text={tx.booking_type || 'Booking'}
+                          query={searchQuery}
+                          style={styles.pickup}
+                        />
                       ) : (
-                        <Text style={styles.pickup}>{(tx.booking_type || 'Booking') + ': ' + formatDate(getScheduledDate(tx))}</Text>
+                        <Text style={styles.pickup}>
+                          <HighlightedText
+                            text={tx.booking_type || 'Booking'}
+                            query={searchQuery}
+                            style={styles.pickup}
+                          />
+                          {': ' + formatDate(getScheduledDate(tx))}
+                        </Text>
                       )}
-                      <Text style={statusStyle}>{statusLabel}</Text>
+                      <HighlightedText
+                        text={statusLabel}
+                        query={searchQuery}
+                        style={statusStyle}
+                      />
                     </View>
                   </View>
                 </TouchableOpacity>
@@ -393,30 +377,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginRight: 24, // To offset the back button and center the title
   },
-  toggleContainer: {
-    flexDirection: 'row',
-    marginHorizontal: 20,
-    marginBottom: 12,
-    padding: 4,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.72)',
-  },
-  toggleButton: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 10,
-    borderRadius: 8,
-  },
-  toggleButtonActive: {
-    backgroundColor: '#2d79d1',
-  },
-  toggleText: {
-    color: '#475569',
-    fontWeight: '700',
-  },
-  toggleTextActive: {
-    color: '#ffffff',
-  },
   form: {
     backgroundColor: '#f6f6f6',
     padding: 16,
@@ -429,6 +389,28 @@ const styles = StyleSheet.create({
     height: '100%',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
+  },
+  searchContainer: {
+    backgroundColor: '#ffffff',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#dbe4ee',
+    marginBottom: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+  },
+  searchInput: {
+    flex: 1,
+    color: '#1e293b',
+    fontSize: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 11,
+  },
+  searchHighlight: {
+    backgroundColor: '#fef08a',
+    color: '#713f12',
+    fontWeight: '800',
   },
   transactionCard: {
     backgroundColor: '#ffffff',
@@ -596,56 +578,5 @@ const styles = StyleSheet.create({
     marginTop: 8,
     marginBottom: 8,
     paddingHorizontal: 4,
-  },
-  emptyState: {
-    padding: 24,
-    alignItems: 'center',
-  },
-  emptyTitle: {
-    color: '#334155',
-    fontWeight: '800',
-    fontSize: 16,
-  },
-  emptyText: {
-    color: '#64748b',
-    textAlign: 'center',
-    marginTop: 8,
-  },
-  refundCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 18,
-    overflow: 'hidden',
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: '#dbe7f2',
-    shadowColor: '#1e3a5f',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 10,
-    elevation: 3,
-  },
-  refundCancelled: {
-    color: '#64748b',
-    backgroundColor: '#eef2f6',
-    borderRadius: 999,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-  },
-  refundStatusBox: {
-    backgroundColor: '#eff6ff',
-    borderRadius: 10,
-    padding: 13,
-    marginTop: 10,
-    borderWidth: 1,
-    borderColor: '#bfdbfe',
-  },
-  refundStatusText: {
-    color: '#1d4ed8',
-    fontWeight: '800',
-    fontSize: 12,
-    letterSpacing: 0.3,
   },
 })

@@ -42,6 +42,7 @@ export default function MyBookingReceiptScreen({ route }: { route: MyBookingRece
   } = route.params;
 
   const receiptRef = useRef<View>(null);
+  const isPaid = paymentStatus === 'paid';
   const [saving, setSaving] = useState(false);
   const [showSavedModal, setShowSavedModal] = useState(false);
   const [savedMessage, setSavedMessage] = useState('Your receipt has been saved.');
@@ -143,14 +144,16 @@ export default function MyBookingReceiptScreen({ route }: { route: MyBookingRece
             <Text style={styles.iconButtonText}>X</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            onPress={saveReceiptAsImage}
-            style={[styles.saveHeaderButton, saving && styles.saveHeaderButtonDisabled]}
-            activeOpacity={0.9}
-            disabled={saving}
-          >
-            <Text style={styles.saveHeaderButtonText}>{saving ? 'Saving...' : 'Save'}</Text>
-          </TouchableOpacity>
+          {isPaid && (
+            <TouchableOpacity
+              onPress={saveReceiptAsImage}
+              style={[styles.saveHeaderButton, saving && styles.saveHeaderButtonDisabled]}
+              activeOpacity={0.9}
+              disabled={saving}
+            >
+              <Text style={styles.saveHeaderButtonText}>{saving ? 'Saving...' : 'Save'}</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </LinearGradient>
 
@@ -195,7 +198,7 @@ export default function MyBookingReceiptScreen({ route }: { route: MyBookingRece
           </View>
           {estimatedWeightKg ? (
             <View style={styles.sectionRow}>
-              <Text style={styles.sectionLabel}>Estimated weight</Text>
+              <Text style={styles.sectionLabel}>{isPaid ? 'Weight' : 'Estimated weight'}</Text>
               <Text style={styles.sectionValue}>{estimatedWeightKg} kg</Text>
             </View>
           ) : null}
@@ -211,20 +214,22 @@ export default function MyBookingReceiptScreen({ route }: { route: MyBookingRece
           <View style={styles.divider} />
 
           <View style={styles.totalRow}>
-            <Text style={styles.totalLabel}>Estimated service price</Text>
+            <Text style={styles.totalLabel}>{isPaid ? 'Service price' : 'Estimated service price'}</Text>
             <Text style={styles.totalValue}>{formatCurrency(servicePrice)}</Text>
           </View>
           {pickUpFee > 0 && (
             <View style={styles.totalRow}>
-              <Text style={styles.totalLabel}>Estimated pick-up fee</Text>
+              <Text style={styles.totalLabel}>{isPaid ? 'Pick-up fee' : 'Estimated pick-up fee'}</Text>
               <Text style={styles.totalValue}>{formatCurrency(pickUpFee)}</Text>
             </View>
           )}
           <View style={[styles.totalRow, styles.grandTotalRow]}>
-            <Text style={styles.grandTotalLabel}>ESTIMATED TOTAL</Text>
+            <Text style={styles.grandTotalLabel}>{isPaid ? 'TOTAL PAID' : 'ESTIMATED TOTAL'}</Text>
             <Text style={styles.grandTotalValue}>{formatCurrency(total)}</Text>
           </View>
-          <Text style={styles.priceNote}>The shop will confirm the final price after weighing your laundry.</Text>
+          {!isPaid && (
+            <Text style={styles.priceNote}>The shop will confirm the final price after weighing your laundry.</Text>
+          )}
 
           <Text style={styles.footerMessage}>Thank you for booking with eLaba!</Text>
         </View>

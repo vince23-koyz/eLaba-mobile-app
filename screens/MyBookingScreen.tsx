@@ -32,6 +32,9 @@ type MyBookingNavProp = NativeStackNavigationProp<RootStackParamList, 'MyBooking
 const isPickupBooking = (bookingType?: string) =>
   (bookingType || '').toLowerCase().replace(/[\s_-]/g, '') === 'pickup';
 
+const isPaymentCompleted = (paymentStatus?: string) =>
+  ['paid', 'success', 'succeeded', 'completed'].includes((paymentStatus || '').toLowerCase());
+
 interface OrderItem {
   booking_id: number;
   booking_type: string;
@@ -44,6 +47,7 @@ interface OrderItem {
   total_amount: number | null;
   service_id?: number | null;
   shop_id: number;
+  shop_admin_id?: number | string | null;
   shop_name: string;
   customer_id: number;
   customer_first_name: string;
@@ -54,11 +58,9 @@ interface OrderItem {
   payment_id?: number;
   payment_method?: string;
   payment_status?: string;
-  refund_status?: string;
-  refund_amount?: number;
   payment_date?: string;
   delivery_status?: string;
-  shop_logo?: string;
+  shop_logo?: string | null;
   logo?: string;
   shop_image?: string;
   image?: string;
@@ -220,9 +222,7 @@ export default function MyBookingScreen() {
     };
     socketService.onNewNotification(onNotif);
     const onBookingUpdated = () => fetchOrders();
-    const onRefundUpdated = () => fetchOrders();
     socketService.onBookingUpdated(onBookingUpdated);
-    socketService.onRefundUpdated(onRefundUpdated);
     // Also refresh on delivery events
     const onDelCreated = () => fetchOrders();
     const onDelUpdated = () => fetchOrders();
@@ -231,7 +231,6 @@ export default function MyBookingScreen() {
     return () => {
       socketService.offNewNotification();
       socketService.offBookingUpdated();
-      socketService.offRefundUpdated();
       socketService.offDeliveryCreated();
       socketService.offDeliveryUpdated();
     };
@@ -355,6 +354,8 @@ export default function MyBookingScreen() {
       'ready': '#d1fae5',
       'completed': '#d1fae5',
       'cancelled': '#fee2e2',
+      'declined': '#fee2e2',
+      'rejected': '#fee2e2',
     };
     return statusColors[status.toLowerCase()] || '#e2e8f0';
   };
@@ -368,6 +369,8 @@ export default function MyBookingScreen() {
       'ready': '#047857',
       'completed': '#047857',
       'cancelled': '#b91c1c',
+      'declined': '#b91c1c',
+      'rejected': '#b91c1c',
     };
     return textColors[status.toLowerCase()] || '#475569';
   };
@@ -381,6 +384,8 @@ export default function MyBookingScreen() {
       'ready': '#10b981',
       'completed': '#10b981',
       'cancelled': '#ef4444',
+      'declined': '#ef4444',
+      'rejected': '#ef4444',
     };
     return iconBackgrounds[status.toLowerCase()] || '#64748b';
   };
@@ -546,9 +551,11 @@ export default function MyBookingScreen() {
     const isPending = statusKey === 'pending';
     const isCompleted = statusKey === 'completed';
     const isProcessing = statusKey.includes('progress') || statusKey.includes('process');
+    const isTerminalStatus = ['declined', 'rejected', 'cancelled', 'canceled'].includes(statusKey);
     const isLaundryRequest = Number(item.is_laundry_request) === 1 || Boolean(item.price_confirmation_status) ||
       (item.service_id == null && item.total_amount == null);
     const isPickup = isPickupBooking(item.booking_type);
+    const isPaid = isPaymentCompleted(item.payment_status);
 
     return (
       <Animated.View style={[
@@ -613,7 +620,7 @@ export default function MyBookingScreen() {
               </View>
             </View>
           </View>
-          {isLaundryRequest && item.price_confirmation_status && (
+          {!isTerminalStatus && isLaundryRequest && item.price_confirmation_status && (
             <>
               <View style={styles.detailRow}>
                 <View style={styles.iconContainer}>
@@ -646,20 +653,26 @@ export default function MyBookingScreen() {
               <Text style={styles.detailValue}>{item.booking_type}</Text>
             </View>
           </View>
-          <View style={styles.detailRow}>
-            <View style={styles.iconContainer}>
-              <Icons.Wallet size={16} color="#2d79d1" />
+          {!isTerminalStatus && (
+            <View style={styles.detailRow}>
+              <View style={styles.iconContainer}>
+                <Icons.Wallet size={16} color="#2d79d1" />
+              </View>
+              <View style={styles.detailContent}>
+                <Text style={styles.detailLabel}>Total Amount</Text>
+                <Text style={styles.totalAmount}>{formatAmount(item.total_amount)}</Text>
+              </View>
             </View>
-            <View style={styles.detailContent}>
-              <Text style={styles.detailLabel}>Total Amount</Text>
-              <Text style={styles.totalAmount}>{formatAmount(item.total_amount)}</Text>
-            </View>
-          </View>
+          )}
         </View>
         {isLaundryRequest && (
           <View style={styles.statusMessageContainer}>
             <Text style={styles.statusMessage}>
-              {['confirmed', 'awaiting_customer', 'accepted', 'declined']
+              {['declined', 'rejected'].includes(statusKey)
+                ? 'This booking was declined by the shop.'
+                : ['cancelled', 'canceled'].includes(statusKey)
+                  ? 'This booking was cancelled.'
+                  : ['confirmed', 'awaiting_customer', 'accepted']
                 .includes((item.price_confirmation_status || '').toLowerCase())
                 ? 'The shop confirmed the actual weight and total amount.'
                 : 'The shop will confirm the actual weight and total amount after processing the laundry.'}
@@ -668,7 +681,7 @@ export default function MyBookingScreen() {
         )}
 
         {/* Payment (if available) */}
-        {item.payment_method && (
+        {!isTerminalStatus && item.payment_method && (
           <View style={styles.detailRow}>
             <View style={styles.iconContainer}>
               <Icons.Card size={16} color="#2d79d1" />
@@ -682,11 +695,6 @@ export default function MyBookingScreen() {
                     <Text style={styles.paymentStatusText}>{item.payment_status === 'paid' ? 'PAID' : 'PENDING'}</Text>
                   </View>
                 )}
-                {item.refund_status && (
-                  <Text style={styles.paymentStatusText}>
-                    {item.refund_status === 'succeeded' ? 'REFUND SUCCESSFUL' : item.refund_status === 'failed' ? 'REFUND FAILED' : 'REFUND PROCESSING'}
-                  </Text>
-                )}
               </View>
             </View>
           </View>
@@ -695,44 +703,28 @@ export default function MyBookingScreen() {
         <View style={styles.orderActionsStack}>
           <TouchableOpacity
             style={styles.trackButton}
-            onPress={() => navigation.navigate('WalkInBookingDetails', { bookingId: item.booking_id })}
+            onPress={() => navigation.navigate(
+              isPickup ? 'PickupBookingDetails' : 'WalkInBookingDetails',
+              {
+                bookingId: item.booking_id,
+                ...(isPickup ? {
+                  shopId: item.shop_id,
+                  shopAdminId: item.shop_admin_id,
+                  shopName: item.shop_name,
+                  shopLogo: item.shop_logo,
+                } : {}),
+              },
+            )}
             accessibilityRole="button"
             accessibilityLabel={`Track laundry progress for booking ${item.booking_id}`}
           >
             <View style={styles.trackButtonContent}>
               <Icons.Info size={16} color="#fff" />
-              <Text style={styles.trackButtonText}>Track Laundry Progress</Text>
+              <Text style={styles.trackButtonText}>View Details</Text>
             </View>
           </TouchableOpacity>
 
-          {isPickup && (
-            <View style={styles.splitTrackingActions}>
-              <TouchableOpacity
-                style={[styles.trackButton, styles.splitTrackButton, styles.pickupTrackButton]}
-                onPress={() => navigation.navigate('PickupBookingDetails', { bookingId: item.booking_id })}
-                accessibilityRole="button"
-                accessibilityLabel={`Track pickup progress for booking ${item.booking_id}`}
-              >
-                <View style={styles.trackButtonContent}>
-                  <Icons.Truck size={15} color="#fff" />
-                  <Text style={styles.trackButtonText}>Track Pickup Progress</Text>
-                </View>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.trackButton, styles.splitTrackButton, styles.deliveryTrackButton]}
-                onPress={() => navigation.navigate('DeliveryBookingDetails', { bookingId: item.booking_id })}
-                accessibilityRole="button"
-                accessibilityLabel={`Track delivery progress for booking ${item.booking_id}`}
-              >
-                <View style={styles.trackButtonContent}>
-                  <Icons.Truck size={15} color="#fff" />
-                  <Text style={styles.trackButtonText}>Track Delivery Progress</Text>
-                </View>
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {!isLaundryRequest && (
+          {(!isLaundryRequest || isPaid) && (
             <TouchableOpacity
               style={styles.receiptButton}
               onPress={() => openReceiptFromOrder(item)}
@@ -1271,21 +1263,6 @@ const styles = StyleSheet.create({
   },
   orderActionsStack: {
     gap: 8,
-  },
-  splitTrackingActions: {
-    flexDirection: 'column',
-    gap: 8,
-  },
-  splitTrackButton: {
-    flex: 0,
-    width: '100%',
-    paddingHorizontal: 12,
-  },
-  pickupTrackButton: {
-    backgroundColor: '#0f766e',
-  },
-  deliveryTrackButton: {
-    backgroundColor: '#2563eb',
   },
   trackButton: {
     flex: 1,

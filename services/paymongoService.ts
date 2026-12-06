@@ -7,6 +7,8 @@ import {
   verifyLaundryRequestGCashPaymentRequest,
   createWalkInGCashPaymentRequest,
   verifyWalkInGCashPaymentRequest,
+  createWalkInQrPhPaymentRequest,
+  verifyWalkInQrPhPaymentRequest,
 } from '../config/api';
 
 // Types maintained for implementation
@@ -58,10 +60,33 @@ class PayMongoService {
     if (!response.data?.success) {
       throw new Error(response.data?.message || 'Unable to verify GCash payment.');
     }
+
     return response.data as {
       status: 'paid' | 'processing' | 'failed';
       payment_method: string;
       payment_status: string;
+    };
+  }
+
+  async createWalkInQrPhPayment(bookingId: number) {
+    const response = await createWalkInQrPhPaymentRequest(bookingId);
+    if (!response.data?.success) {
+      throw new Error(response.data?.message || 'Failed to create QR Ph payment.');
+    }
+    return response.data.data;
+  }
+
+  async verifyWalkInQrPhPayment(bookingId: number) {
+    const response = await verifyWalkInQrPhPaymentRequest(bookingId);
+    if (!response.data?.success) {
+      throw new Error(response.data?.message || 'Unable to verify QR Ph payment.');
+    }
+    return response.data.data as {
+      status: 'pending' | 'paid' | 'failed' | 'expired';
+      qrImage?: string | null;
+      amount?: number;
+      expiresAt?: string | null;
+      paymentIntentId?: string;
     };
   }
 

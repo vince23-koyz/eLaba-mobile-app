@@ -5,8 +5,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 // switch between different backend origins here
 
 // const DEFAULT_BASE_ORIGIN = 'http://localhost:5000';        // iOS simulator / local
-const DEFAULT_BASE_ORIGIN = 'http://10.0.2.2:5000';         // Android emulator
-// const DEFAULT_BASE_ORIGIN = 'https://api.elaba.tech';      // Hostinger VPS
+//const DEFAULT_BASE_ORIGIN = 'http://10.0.2.2:5000';         // Android emulator
+const DEFAULT_BASE_ORIGIN = 'https://api.elaba.tech';      // Hostinger VPS
 
 // Fallback origins used for recovery when primary origin is unreachable (dev only)
 export const FALLBACK_ORIGINS = [ 
@@ -133,8 +133,8 @@ export async function selectLaundryRequestPaymentMethod(bookingId, paymentMethod
   if (!Number.isSafeInteger(parsedBookingId) || parsedBookingId <= 0) {
     throw new Error('A valid booking ID is required to select a payment method.');
   }
-  if (paymentMethod !== 'cash' && paymentMethod !== 'online') {
-    throw new Error('Choose Cash or Online Payment.');
+  if (!['cash', 'online', 'qrph'].includes(paymentMethod)) {
+    throw new Error('Choose Cash, Online Payment, or QR Ph.');
   }
 
   return withCustomerAccessToken(token => api.patch(
@@ -172,6 +172,30 @@ export async function verifyWalkInGCashPaymentRequest(bookingId) {
     API_ENDPOINTS.PAYMENTS.GCASH.LAUNDRY_REQUEST_VERIFY(parsedBookingId),
     {},
     { headers: { Authorization: 'Bearer ' + token } },
+  ));
+}
+
+export async function createWalkInQrPhPaymentRequest(bookingId) {
+  const parsedBookingId = typeof bookingId === 'number' ? bookingId : Number(bookingId);
+  if (!Number.isSafeInteger(parsedBookingId) || parsedBookingId <= 0) {
+    throw new Error('A valid booking ID is required to start QR Ph payment.');
+  }
+  return withCustomerAccessToken(token => api.post(
+    API_ENDPOINTS.PAYMENTS.QRPH.WALK_IN_CREATE(parsedBookingId),
+    {},
+    { headers: { Authorization: `Bearer ${token}` } },
+  ));
+}
+
+export async function verifyWalkInQrPhPaymentRequest(bookingId) {
+  const parsedBookingId = typeof bookingId === 'number' ? bookingId : Number(bookingId);
+  if (!Number.isSafeInteger(parsedBookingId) || parsedBookingId <= 0) {
+    throw new Error('A valid booking ID is required to verify QR Ph payment.');
+  }
+  return withCustomerAccessToken(token => api.post(
+    API_ENDPOINTS.PAYMENTS.QRPH.WALK_IN_VERIFY(parsedBookingId),
+    {},
+    { headers: { Authorization: `Bearer ${token}` } },
   ));
 }
 
@@ -245,7 +269,10 @@ export const API_ENDPOINTS = {
       LAUNDRY_REQUEST_CREATE: (bookingId) => `/payments/gcash/laundry-request/${bookingId}/create`,
       LAUNDRY_REQUEST_VERIFY: (bookingId) => `/payments/gcash/laundry-request/${bookingId}/verify`,
     },
-    REFUND_STATUS: (bookingId, customerId) => `/payments/refunds/booking/${bookingId}/status?customer_id=${customerId}`,
+    QRPH: {
+      WALK_IN_CREATE: (bookingId) => `/payments/qrph/walk-in/${bookingId}/create`,
+      WALK_IN_VERIFY: (bookingId) => `/payments/qrph/walk-in/${bookingId}/verify`,
+    },
   },
   MESSAGES: {
     MARK_READ: '/messages/mark-read',

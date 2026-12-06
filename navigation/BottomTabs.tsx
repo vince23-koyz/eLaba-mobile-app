@@ -15,9 +15,17 @@ import useUnreadMessages from '../hook/useUnreadMessages';
 const Tab = createBottomTabNavigator();
 
 export default function BottomTabs() {
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const isTablet = width >= 768;
-  const { count } = useNotificationCount();
+  const isCompactPhone = width < 360 || height < 700;
+  const tabBarHeight = isTablet ? 92 : isCompactPhone ? 68 : 76;
+  const tabBarBottom = 12;
+  const tabBarSideInset = isTablet ? Math.min(width * 0.06, 24) : width < 360 ? 12 : Math.min(width * 0.06, 20);
+  const iconSize = Math.min(34, Math.max(24, width * (isTablet ? 0.042 : 0.065)));
+  const badgeSize = Math.min(20, Math.max(16, width * 0.045));
+  const iconSlotSize = Math.min(38, Math.max(32, tabBarHeight * 0.5));
+  const labelFontSize = Math.min(12, Math.max(10, width * (isTablet ? 0.014 : 0.028)));
+  const { count, refreshCount } = useNotificationCount();
   const [customerId, setCustomerId] = useState<string | null>(null);
   const { unreadCount, refreshUnreadMessages } = useUnreadMessages(customerId || '', 'customer');
 
@@ -38,7 +46,8 @@ export default function BottomTabs() {
     React.useCallback(() => {
       if (!customerId) return;
       void refreshUnreadMessages();
-    }, [customerId, refreshUnreadMessages])
+      void refreshCount();
+    }, [customerId, refreshUnreadMessages, refreshCount])
   );
 
   return (
@@ -46,7 +55,31 @@ export default function BottomTabs() {
       screenOptions={({ route }) => ({
         headerShown: false,
         tabBarShowLabel: false,
-        tabBarStyle: [styles.tabBarStyle, { height: isTablet ? 92 : 80, left: Math.min(width * 0.06, 24), right: Math.min(width * 0.06, 24) }],
+        tabBarHideOnKeyboard: true,
+        tabBarContentContainerStyle: {
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
+        tabBarStyle: [
+          styles.tabBarStyle,
+          {
+            height: tabBarHeight,
+            bottom: tabBarBottom,
+            left: tabBarSideInset,
+            right: tabBarSideInset,
+            borderRadius: isCompactPhone ? 18 : 22,
+          },
+        ],
+        tabBarItemStyle: {
+          flex: 1,
+          width: '25%',
+          height: tabBarHeight,
+          paddingVertical: 0,
+          paddingTop: '4%',
+          paddingBottom: 0,
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
         tabBarIcon: ({ focused }) => {
           let iconPath;
           let label;
@@ -66,27 +99,67 @@ export default function BottomTabs() {
           }
 
           return (
-            <View style={styles.iconContainer}>
+            <View
+              style={[
+                styles.iconContainer,
+                {
+                  height: tabBarHeight,
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                },
+              ]}
+            >
               <View
                 style={[
                   styles.iconWrapper,
-                  focused && styles.iconFocusedShadow,
+                  focused && styles.activeTabContainer,
+                  {
+                    width: iconSlotSize,
+                    height: iconSlotSize,
+                    borderRadius: iconSlotSize / 2,
+                  },
                 ]}
               >
                 <Image
                   source={iconPath}
-                  style={[
-                    styles.iconImage,
-                    { tintColor: focused ? '#3ec6ff' : '#595959', width: isTablet ? 30 : 26, height: isTablet ? 30 : 26 },
-                  ]}
+                  style={{
+                    tintColor: focused ? '#3ec6ff' : '#7a7f87',
+                    width: iconSize,
+                    height: iconSize,
+                    resizeMode: 'contain',
+                  }}
                 />
               </View>
-              <Text style={[styles.iconLabel, focused && styles.iconLabelActive, isTablet && styles.iconLabelTablet]}>
+              <Text
+                style={[
+                  styles.iconLabel,
+                  {
+                    color: focused ? '#3ec6ff' : '#7a7f87',
+                    fontSize: labelFontSize,
+                    lineHeight: labelFontSize * 1.35,
+                    marginTop: 2,
+                  },
+                ]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
+                allowFontScaling={false}
+              >
                 {label}
               </Text>
-
               {(route.name === 'Notification' && count > 0 || route.name === 'Messaging' && unreadCount > 0) && (
-                <View style={styles.badgeBubble}>
+                <View
+                  style={[
+                    styles.badgeBubble,
+                      {
+                        width: badgeSize,
+                        height: badgeSize,
+                        borderRadius: badgeSize / 2,
+                        top: -(badgeSize * 0.12),
+                        right: -(badgeSize * 0.18),
+                      },
+                  ]}
+                >
                   <Text style={styles.badgeText}>{route.name === 'Notification' ? (count > 99 ? '99+' : count) : (unreadCount > 99 ? '99+' : unreadCount)}</Text>
                 </View>
               )}
@@ -109,7 +182,11 @@ const styles = StyleSheet.create({
     bottom: 12,
     left: 20,
     right: 20,
-    height: 80,
+    height: 76,
+    borderRadius: 22,
+    borderTopWidth: 0,
+    paddingTop: 0,
+    paddingBottom: 0,
     backgroundColor: '#ffffffea',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 8 },
@@ -121,43 +198,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
-    marginTop: 20
+    width: '100%',
+    maxWidth: '100%',
+  },
+  activeTabContainer: {
+    backgroundColor: '#e1f8ff',
+    borderWidth: 0,
   },
   iconWrapper: {
-    paddingTop: 12,
-    paddingBottom: 4,
-    paddingHorizontal: 10,
-    borderRadius: 10,
-  },
-  iconFocusedShadow: {
-    backgroundColor: '#e1f8ff',
-  },
-  iconImage: {
-    width: 26,
-    height: 26,
-  },
-  iconLabelTablet: {
-    fontSize: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
   },
   iconLabel: {
-    fontSize: 10,
-    marginTop: 2,
-    color: '#595959',
-    fontWeight: '500',
-    lineHeight: 14,
-  },
-  iconLabelActive: {
-    color: '#3ec6ff',
-    fontWeight: '700',
+    width: '100%',
+    textAlign: 'center',
+    fontWeight: '600',
   },
   badgeBubble: {
     position: 'absolute',
-    top: 2,
-    right: -10,
     backgroundColor: '#FF3B30',
-    width: 16,
-    height: 16,
-    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 10,

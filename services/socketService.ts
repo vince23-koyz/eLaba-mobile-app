@@ -286,19 +286,6 @@ class SocketService {
     }
   }
 
-  onRefundUpdated(callback: (payload: { bookingId?: number; booking_id?: number; refundStatus?: string; status?: string }) => void) {
-    if (this.socket) {
-      console.log('👂 Setting up refundUpdated listener');
-      this.socket.on('refundUpdated', callback);
-    }
-  }
-
-  offRefundUpdated() {
-    if (this.socket) {
-      this.socket.off('refundUpdated');
-    }
-  }
-
   onShopStatusUpdated(callback: (event: { shopId: string | number; status?: string }) => void) {
     if (!this.shopStatusUpdatedHandlers.has(callback)) {
       this.shopStatusUpdatedHandlers.add(callback);

@@ -42,6 +42,30 @@ export async function fetchNotifications(accountId: number | string, accountType
   return res.data;
 }
 
+export function countUnreadNotifications(items: NotificationItem[]) {
+  const latestByBooking = new Map<string, NotificationItem>();
+  const standalone: NotificationItem[] = [];
+
+  for (const item of items) {
+    if (item.title?.trim().toLowerCase() === 'reschedule request submitted') continue;
+    if (!item.booking_id) {
+      standalone.push(item);
+      continue;
+    }
+
+    const bookingKey = String(item.booking_id);
+    const existing = latestByBooking.get(bookingKey);
+    if (!existing || new Date(item.created_at).getTime() >= new Date(existing.created_at).getTime()) {
+      latestByBooking.set(bookingKey, item);
+    }
+  }
+
+  return [
+    ...standalone,
+    ...latestByBooking.values(),
+  ].filter((item) => item.is_read === 0).length;
+}
+
 export async function markNotificationAsRead(notificationId: number) {
   const res = await api.put(API_ENDPOINTS.NOTIFICATIONS.READ(notificationId));
   return res.data;

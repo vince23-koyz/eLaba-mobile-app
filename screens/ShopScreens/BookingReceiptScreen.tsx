@@ -46,6 +46,7 @@ export default function BookingReceiptScreen({ route }: { route: BookingReceiptR
   } = route.params;
 
   const receiptRef = useRef<View>(null);
+  const isPaid = paymentStatus === 'paid';
   const [saving, setSaving] = useState(false);
   const [showSavedModal, setShowSavedModal] = useState(false);
   const [showBookingSentModal, setShowBookingSentModal] = useState(Boolean(showSuccessModal));
@@ -230,14 +231,16 @@ export default function BookingReceiptScreen({ route }: { route: BookingReceiptR
           <Text style={styles.footerMessage}>Thank you for booking with eLaba!</Text>
         </View>
 
-        <TouchableOpacity
-          style={[styles.saveButton, saving && styles.saveButtonDisabled]}
-          onPress={saveReceiptAsImage}
-          disabled={saving}
-          activeOpacity={0.9}
-        >
-          <Text style={styles.saveButtonText}>{saving ? 'Saving...' : 'Save Receipt'}</Text>
-        </TouchableOpacity>
+        {isPaid && (
+          <TouchableOpacity
+            style={[styles.saveButton, saving && styles.saveButtonDisabled]}
+            onPress={saveReceiptAsImage}
+            disabled={saving}
+            activeOpacity={0.9}
+          >
+            <Text style={styles.saveButtonText}>{saving ? 'Saving...' : 'Save Receipt'}</Text>
+          </TouchableOpacity>
+        )}
       </ScrollView>
 
       {showBookingSentModal && (

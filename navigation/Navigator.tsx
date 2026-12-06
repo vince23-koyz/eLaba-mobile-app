@@ -151,11 +151,23 @@ export type RootStackParamList = {
   };
   MyProfile: undefined;
   EditProfile: undefined; 
-  Transaction: { initialTab?: 'history' | 'refunds' } | undefined;
+  Transaction: undefined;
   MyBookingScreen: { newRequestBookingId?: number } | undefined;
   WalkInBookingDetails: { bookingId: number };
-  PickupBookingDetails: { bookingId: number };
-  DeliveryBookingDetails: { bookingId: number };
+  PickupBookingDetails: {
+    bookingId: number;
+    shopId?: number;
+    shopAdminId?: number | string | null;
+    shopName?: string;
+    shopLogo?: string | null;
+  };
+  DeliveryBookingDetails: {
+    bookingId: number;
+    shopId?: number;
+    shopAdminId?: number | string | null;
+    shopName?: string;
+    shopLogo?: string | null;
+  };
   Settings: undefined;
   ChangePassword: undefined;
 };
