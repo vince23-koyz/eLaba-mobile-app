@@ -5,6 +5,7 @@ import {
   Easing,
   Image,
   Modal,
+  Platform,
   SafeAreaView,
   ScrollView,
   StyleSheet,
@@ -28,6 +29,7 @@ import {
   WashingMachine,
 } from 'lucide-react-native';
 import LinearGradient from 'react-native-linear-gradient';
+import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/Navigator';
 import { api, API_CONFIG, API_ENDPOINTS, selectLaundryRequestPaymentMethod } from '../config/api';
@@ -37,6 +39,7 @@ import { WebView } from 'react-native-webview';
 import socketService from '../services/socketService';
 import { useUserData } from '../hook/useUserData';
 import Icons from '../components/Icons';
+import { normalizePickupCoordinate, parseLegacyPickupAddress } from '../utils/pickupAddress';
 
 type Props =
   | NativeStackScreenProps<RootStackParamList, 'PickupBookingDetails'>
@@ -56,6 +59,8 @@ type Booking = {
   estimated_delivery_time?: string;
   delivery_time?: string | null;
   requested_pickup_address?: string;
+  requested_pickup_latitude?: number | string | null;
+  requested_pickup_longitude?: number | string | null;
   requested_delivery_address?: string;
   total_amount: number | null;
   estimated_weight_kg?: number | null;
@@ -310,6 +315,12 @@ const LaundryProgressDetails: React.FC<Props> = ({ route, navigation }) => {
   }, [bookingId, fetchDetails, userData?.customerId]);
 
   const bookingStatus = String(booking?.booking_status || '').toLowerCase();
+  const savedPickupCoordinate =
+    normalizePickupCoordinate(
+      booking?.requested_pickup_latitude,
+      booking?.requested_pickup_longitude,
+    ) ||
+    parseLegacyPickupAddress(booking?.requested_pickup_address || '').coordinate;
   const isBookingDeclined = ['declined', 'rejected'].includes(bookingStatus);
   const laundryStatus = normalizeLaundryStatus(bookingStatus);
   const laundryStepIndex = laundryProgressSteps.findIndex(step => step.key === laundryStatus);
@@ -765,6 +776,31 @@ const LaundryProgressDetails: React.FC<Props> = ({ route, navigation }) => {
                   <Detail label="Shop" value={booking.shop_name} />
                   <Detail label="Service" value={booking.service_name || 'Laundry service'} />
                   <Detail label="Pickup address" value={booking.requested_pickup_address || 'Not specified'} />
+                  {savedPickupCoordinate ? (
+                    <View style={styles.pinnedLocation}>
+                      <Text style={styles.pinnedLocationTitle}>Pinned pickup location</Text>
+                      <View style={styles.pinnedLocationMap}>
+                        <MapView
+                          provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
+                          style={styles.pinnedLocationMapView}
+                          mapType="standard"
+                          region={{
+                            ...savedPickupCoordinate,
+                            latitudeDelta: 0.004,
+                            longitudeDelta: 0.004,
+                          }}
+                          scrollEnabled={false}
+                          zoomEnabled={false}
+                          rotateEnabled={false}
+                          pitchEnabled={false}
+                          toolbarEnabled={false}
+                          moveOnMarkerPress={false}
+                        >
+                          <Marker coordinate={savedPickupCoordinate} title="Pickup location" />
+                        </MapView>
+                      </View>
+                    </View>
+                  ) : null}
                   <Detail label="Estimated pickup time" value={formatTime(booking.estimated_pickup_time)} />
                   <Detail
                     label="Actual pickup time"
@@ -1240,8 +1276,8 @@ const ProgressTimeline = ({
                 isCurrent && styles.activeDot,
               ]}
             />
-            {index > 0 ? (
-              <View style={[styles.timelineConnector, index <= activeIndex && styles.completedLine]} />
+            {index < steps.length - 1 ? (
+              <View style={[styles.timelineConnector, index < activeIndex && styles.completedLine]} />
             ) : null}
           </View>
           <Text
@@ -1258,7 +1294,7 @@ const ProgressTimeline = ({
           </Text>
         </View>
       );
-    }).reverse()}
+    })}
   </View>
 );
 
@@ -1449,6 +1485,17 @@ const styles = StyleSheet.create({
   accordionStatus: { color: '#fff', fontSize: 10, fontWeight: '800', textTransform: 'capitalize', textAlign: 'center' },
   accordionStatusInactive: { color: '#f8fafc' },
   accordionDetails: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#edf1f5' },
+  pinnedLocation: { marginTop: 8, marginBottom: 8 },
+  pinnedLocationTitle: { marginBottom: 8, color: '#334155', fontSize: 13, fontWeight: '700' },
+  pinnedLocationMap: {
+    height: 176,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#dbe4ee',
+    borderRadius: 12,
+    backgroundColor: '#f1f5f9',
+  },
+  pinnedLocationMapView: StyleSheet.absoluteFillObject,
   timeline: { paddingVertical: 2 },
   timelineStep: { flexDirection: 'row', alignItems: 'stretch', minHeight: 48 },
   timelineMarkerColumn: { width: 24, alignItems: 'center' },

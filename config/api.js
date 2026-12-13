@@ -85,7 +85,9 @@ async function withCustomerAccessToken(sendRequest) {
  *   shop_id: number,
  *   service_id: number,
  *   pickup_address?: string,
- *   delivery_address?: string
+ *   delivery_address?: string,
+ *   pickup_latitude?: number | null,
+ *   pickup_longitude?: number | null
  * }} request
  */
 export async function createLaundryRequest(request, idempotencyKey) {
@@ -96,6 +98,8 @@ export async function createLaundryRequest(request, idempotencyKey) {
     payment_method,
     pickup_address,
     delivery_address,
+    pickup_latitude,
+    pickup_longitude,
   } = request;
   if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim()) {
     throw new Error('An idempotency key is required to submit a laundry request.');
@@ -116,7 +120,12 @@ export async function createLaundryRequest(request, idempotencyKey) {
       shop_id,
       service_id: parsedServiceId,
       ...(booking_type === 'Pick up'
-        ? { pickup_address, delivery_address }
+        ? {
+            pickup_address,
+            delivery_address,
+            pickup_latitude,
+            pickup_longitude,
+          }
         : {}),
     },
     {

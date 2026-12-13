@@ -13,6 +13,8 @@ interface Shop {
   website?: string;
   owner_name?: string;
   operation_hours?: string;
+  shop_latitude?: number | string | null;
+  shop_longitude?: number | string | null;
   admin_id?: number;
   logo?: string;
   status?: string; // active shops are visible to customers

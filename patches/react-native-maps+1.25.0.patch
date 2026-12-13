@@ -1,0 +1,34 @@
+diff --git a/node_modules/react-native-maps/android/src/main/java/com/rnmaps/maps/MapView.java b/node_modules/react-native-maps/android/src/main/java/com/rnmaps/maps/MapView.java
+index 7acc3e74ecebf2c58489757a48a991fd491c379c..04d5ce79057dcb4686af757287ac6f8567a52bd9 100644
+--- a/node_modules/react-native-maps/android/src/main/java/com/rnmaps/maps/MapView.java
++++ b/node_modules/react-native-maps/android/src/main/java/com/rnmaps/maps/MapView.java
+@@ -16,5 +16,6 @@ import android.location.Location;
+ 
+ import android.os.Bundle;
++import android.util.Log;
+ import android.view.GestureDetector;
+ import android.view.MotionEvent;
+ import android.view.View;
+@@ -337,7 +338,19 @@ public class MapView extends com.google.android.gms.maps.MapView implements Goog
+         if (savedMapState == null) {
+             savedMapState = new Bundle();
+         }
+-        super.onSaveInstanceState(savedMapState);
++        try {
++            super.onSaveInstanceState(savedMapState);
++        } catch (NullPointerException error) {
++            Log.w("RNMaps", "Google Maps could not save state while detaching MapView", error);
++        }
+-        super.onPause();
+-        super.onStop();
++        try {
++            super.onPause();
++        } catch (NullPointerException error) {
++            Log.w("RNMaps", "Google Maps could not pause while detaching MapView", error);
++        }
++        try {
++            super.onStop();
++        } catch (NullPointerException error) {
++            Log.w("RNMaps", "Google Maps could not stop while detaching MapView", error);
++        }
+         savedFeatures = new HashMap<>(features);

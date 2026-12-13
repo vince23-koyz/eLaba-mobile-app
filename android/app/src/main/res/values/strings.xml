@@ -1,3 +1,7 @@
+
 <resources>
     <string name="app_name">eLaba</string>
+
+    <!-- Google Maps API Key -->
+    <string name="google_maps_api_key">AIzaSyAwChWJFeIsq5P9oG5B3jrsSg7cNaiOfZQ</string>
 </resources>

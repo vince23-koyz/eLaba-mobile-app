@@ -15,12 +15,13 @@ import {
   Modal,
   Platform
 } from 'react-native';
+import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import { useRoute, useNavigation } from '@react-navigation/native';
 import type { RootStackParamList } from '../../navigation/Navigator';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RouteProp } from '@react-navigation/native';
 import LinearGradient from 'react-native-linear-gradient';
-import { Truck } from 'lucide-react-native';
+import { MapPin, Truck, X } from 'lucide-react-native';
 
 import useShops from '../../hook/useShops';
 import useShopServices from '../../hook/useShopServices';
@@ -30,6 +31,39 @@ import { getServiceMaxKg, getServicePriceTiers } from '../../utils/servicePricin
 
 type ShopDetailsNavProp = NativeStackNavigationProp< RootStackParamList,'ShopDetails'>;
 type ShopDetailsRouteProp = RouteProp<RootStackParamList, 'ShopDetails'>;
+
+type ShopCoordinate = {
+  latitude: number;
+  longitude: number;
+};
+
+const parseShopCoordinates = (latitude: unknown, longitude: unknown): ShopCoordinate | null => {
+  if (
+    latitude === null ||
+    latitude === undefined ||
+    longitude === null ||
+    longitude === undefined ||
+    String(latitude).trim() === '' ||
+    String(longitude).trim() === ''
+  ) {
+    return null;
+  }
+
+  const parsedLatitude = typeof latitude === 'number' ? latitude : Number(latitude);
+  const parsedLongitude = typeof longitude === 'number' ? longitude : Number(longitude);
+  if (
+    !Number.isFinite(parsedLatitude) ||
+    !Number.isFinite(parsedLongitude) ||
+    parsedLatitude < -90 ||
+    parsedLatitude > 90 ||
+    parsedLongitude < -180 ||
+    parsedLongitude > 180
+  ) {
+    return null;
+  }
+
+  return { latitude: parsedLatitude, longitude: parsedLongitude };
+};
 
 export default function ShopDetailsScreen() {
   const route = useRoute<ShopDetailsRouteProp>();
@@ -52,9 +86,13 @@ export default function ShopDetailsScreen() {
 
   // Modal states
   const [isModalVisible, setModalVisible] = useState(false);
+  const [isShopMapVisible, setShopMapVisible] = useState(false);
   const [selectedType, setSelectedType] = useState<'Walk in' | 'Pick up' | null>(null);
 
   const shop = shops.find(s => Number(s.shop_id) === normalizedShopId) || shopDetailData || null;
+  const shopCoordinate =
+    parseShopCoordinates(shop?.shop_latitude, shop?.shop_longitude) ||
+    parseShopCoordinates(shopDetailData?.shop_latitude, shopDetailData?.shop_longitude);
   const isShopOpen = isShopOpenForBookings(shop?.status);
   const pickupEnabled = !!shop && (shop.pickup_delivery_enabled === true || shop.pickup_delivery_enabled === 1 || String(shop.pickup_delivery_enabled) === '1');
   const bookingTypes = ['Walk in', ...(pickupEnabled ? ['Pick up'] : [])] as const;
@@ -320,6 +358,46 @@ export default function ShopDetailsScreen() {
                       <Text style={styles.aboutValueNew}>{shop.address}</Text>
                     </View>
                   </View>
+                  <View style={styles.shopLocationSection}>
+                    <View style={styles.shopLocationHeading}>
+                      <MapPin size={18} color="#2196F3" />
+                      <Text style={styles.shopLocationTitle}>Shop location</Text>
+                    </View>
+                    {shopCoordinate ? (
+                      <TouchableOpacity
+                        style={styles.shopMapPreview}
+                        onPress={() => setShopMapVisible(true)}
+                        activeOpacity={0.88}
+                        accessibilityRole="button"
+                        accessibilityLabel={`View ${shopName} location on map`}
+                      >
+                        <MapView
+                          pointerEvents="none"
+                          provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
+                          style={styles.shopMap}
+                          mapType="standard"
+                          region={{
+                            ...shopCoordinate,
+                            latitudeDelta: 0.004,
+                            longitudeDelta: 0.004,
+                          }}
+                          scrollEnabled={false}
+                          zoomEnabled={false}
+                          rotateEnabled={false}
+                          pitchEnabled={false}
+                          toolbarEnabled={false}
+                          moveOnMarkerPress={false}
+                        >
+                          <Marker coordinate={shopCoordinate} title={shopName} />
+                        </MapView>
+                        <View style={styles.shopMapHint}>
+                          <Text style={styles.shopMapHintText}>Tap map to view full location</Text>
+                        </View>
+                      </TouchableOpacity>
+                    ) : (
+                      <Text style={styles.noShopMapText}>Shop map location is not available yet.</Text>
+                    )}
+                  </View>
                   <View style={styles.aboutRowNew}>
                     <View style={styles.iconValueWrap}>
                       <View style={styles.iconContainerNew}>
@@ -543,6 +621,65 @@ export default function ShopDetailsScreen() {
                 <Text style={styles.modalBtnText}>Continue</Text>
               </TouchableOpacity>
             </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={isShopMapVisible && shopCoordinate !== null}
+        animationType="slide"
+        onRequestClose={() => setShopMapVisible(false)}
+      >
+        <View style={styles.fullShopMapContainer}>
+          {shopCoordinate ? (
+            <MapView
+              provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
+              style={styles.fullShopMap}
+              mapType="standard"
+              initialCamera={Platform.OS === 'android'
+                ? {
+                    center: shopCoordinate,
+                    heading: 0,
+                    pitch: 0,
+                    zoom: 16,
+                  }
+                : undefined}
+              initialRegion={Platform.OS === 'android'
+                ? undefined
+                : {
+                    ...shopCoordinate,
+                    latitudeDelta: 0.004,
+                    longitudeDelta: 0.004,
+                  }}
+              zoomEnabled
+              scrollEnabled
+              rotateEnabled
+              pitchEnabled
+              showsCompass
+              toolbarEnabled={false}
+              moveOnMarkerPress={false}
+            >
+              <Marker
+                coordinate={shopCoordinate}
+                title={shopName}
+                description={shop.address || 'Shop location'}
+              />
+            </MapView>
+          ) : null}
+          <View style={styles.fullShopMapHeader}>
+            <TouchableOpacity
+              style={styles.closeShopMapButton}
+              onPress={() => setShopMapVisible(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Close shop map"
+            >
+              <X size={21} color="#26364a" />
+            </TouchableOpacity>
+            <Text style={styles.fullShopMapTitle}>Shop location</Text>
+          </View>
+          <View style={styles.fullShopMapInfo}>
+            <Text style={styles.fullShopMapName}>{shopName}</Text>
+            <Text style={styles.fullShopMapAddress}>{shop.address || 'Shop address unavailable'}</Text>
           </View>
         </View>
       </Modal>
@@ -1155,5 +1292,80 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     letterSpacing: 0.1,
   },
+  shopLocationSection: {
+    marginBottom: 18,
+    paddingBottom: 18,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f0f4f8',
+  },
+  shopLocationHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 10,
+  },
+  shopLocationTitle: { color: '#26364a', fontSize: 15, fontWeight: '700' },
+  shopMapPreview: {
+    height: 170,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#dce4ec',
+    borderRadius: 12,
+    backgroundColor: '#f2f8ff',
+  },
+  shopMap: StyleSheet.absoluteFillObject,
+  shopMapHint: {
+    position: 'absolute',
+    right: 8,
+    bottom: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#ffffffee',
+  },
+  shopMapHintText: { color: '#334155', fontSize: 11, fontWeight: '600' },
+  noShopMapText: { color: '#64748b', fontSize: 13 },
+  fullShopMapContainer: { flex: 1, backgroundColor: '#f1f5f9' },
+  fullShopMap: StyleSheet.absoluteFillObject,
+  fullShopMapHeader: {
+    position: 'absolute',
+    top: 16,
+    left: 14,
+    right: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 6,
+    borderRadius: 16,
+    backgroundColor: '#fff',
+    elevation: 5,
+  },
+  closeShopMapButton: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 20,
+    backgroundColor: '#f1f6fc',
+  },
+  fullShopMapTitle: {
+    flex: 1,
+    marginRight: 40,
+    color: '#26364a',
+    fontSize: 15,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  fullShopMapInfo: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    bottom: 18,
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: '#fff',
+    elevation: 5,
+  },
+  fullShopMapName: { color: '#26364a', fontSize: 14, fontWeight: '700' },
+  fullShopMapAddress: { marginTop: 4, color: '#64748b', fontSize: 12, lineHeight: 17 },
 // ...existing code...
 });

@@ -23,6 +23,12 @@ import { api, API_ENDPOINTS, createLaundryRequest } from '../../config/api';
 import useShopServices from '../../hook/useShopServices';
 import { RootStackParamList } from '../../navigation/Navigator';
 import { getApiErrorMessage } from '../../utils/getApiErrorMessage';
+import PickupLocationPicker from '../../components/PickupLocationPicker';
+import {
+  normalizePickupCoordinate,
+  parseLegacyPickupAddress,
+  type PickupCoordinate,
+} from '../../utils/pickupAddress';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'LaundryRequestReview'>;
 
@@ -42,6 +48,8 @@ type RequestAttempt = {
 type PickupRequestDetails = {
   pickup_address: string;
   delivery_address: string;
+  pickup_latitude?: number | null;
+  pickup_longitude?: number | null;
 };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -94,6 +102,7 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
   const [profileAddressError, setProfileAddressError] = useState('');
   const [selectedServiceId, setSelectedServiceId] = useState<number | null>(null);
   const [pickupAddress, setPickupAddress] = useState('');
+  const [pickupCoordinate, setPickupCoordinate] = useState<PickupCoordinate | null>(null);
   const [attemptLoaded, setAttemptLoaded] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -102,6 +111,9 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
   const returningHomeRef = useRef(false);
   const hasValidSelectedService =
     Number.isSafeInteger(selectedServiceId) && (selectedServiceId ?? 0) > 0;
+  const hasValidPickupCoordinate =
+    normalizePickupCoordinate(pickupCoordinate?.latitude, pickupCoordinate?.longitude) !== null;
+  const pickupAddressTooLong = pickupAddress.trim().length > 255;
 
   const attemptStorageKey = useMemo(
     () => `laundryRequestAttempt:${profile.customerId || 'unknown'}:${shop_id}:${booking_type}:${selectedServiceId ?? 'unselected'}`,
@@ -250,9 +262,10 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
         }
 
         if (active && attempt.requestPayload) {
-          setPickupAddress(
-            attempt.requestPayload.pickup_address || attempt.requestPayload.delivery_address,
-          );
+          const savedAddress =
+            attempt.requestPayload.pickup_address || attempt.requestPayload.delivery_address;
+          const parsedAddress = parseLegacyPickupAddress(savedAddress);
+          setPickupAddress(parsedAddress.address);
         }
       } catch {
         if (active) {
@@ -280,16 +293,26 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
       setErrorMessage('Please select a laundry service before submitting your request.');
       return;
     }
+    if (booking_type === 'Pick up' && !pickupAddress.trim()) {
+      setErrorMessage('Enter the pickup and delivery address.');
+      return;
+    }
+    if (booking_type === 'Pick up' && !hasValidPickupCoordinate) {
+      setErrorMessage('Pin your pickup location on the map before submitting.');
+      return;
+    }
+    if (booking_type === 'Pick up' && pickupAddressTooLong) {
+      setErrorMessage('Shorten the pickup address. The selected pin is saved separately.');
+      return;
+    }
     const pickupDetails = booking_type === 'Pick up'
       ? {
           pickup_address: pickupAddress.trim(),
           delivery_address: pickupAddress.trim(),
+          pickup_latitude: pickupCoordinate?.latitude ?? null,
+          pickup_longitude: pickupCoordinate?.longitude ?? null,
         }
       : undefined;
-    if (pickupDetails && !pickupDetails.pickup_address) {
-      setErrorMessage('Enter the pickup and delivery address.');
-      return;
-    }
 
     submittingRef.current = true;
     setIsSubmitting(true);
@@ -305,10 +328,24 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
             attempt = null;
           }
           const previousPickupDetails = attempt?.requestPayload
-            ? {
-                pickup_address: attempt.requestPayload.pickup_address,
-                delivery_address: attempt.requestPayload.delivery_address,
-              }
+            ? (() => {
+                const previousPickupAddress = parseLegacyPickupAddress(
+                  attempt.requestPayload.pickup_address || '',
+                );
+                const previousDeliveryAddress = parseLegacyPickupAddress(
+                  attempt.requestPayload.delivery_address || '',
+                );
+                const previousCoordinate = normalizePickupCoordinate(
+                  attempt.requestPayload.pickup_latitude,
+                  attempt.requestPayload.pickup_longitude,
+                ) || previousPickupAddress.coordinate || previousDeliveryAddress.coordinate;
+                return {
+                  pickup_address: previousPickupAddress.address || previousDeliveryAddress.address,
+                  delivery_address: previousDeliveryAddress.address || previousPickupAddress.address,
+                  pickup_latitude: previousCoordinate?.latitude ?? null,
+                  pickup_longitude: previousCoordinate?.longitude ?? null,
+                };
+              })()
             : null;
           if (attempt && JSON.stringify(previousPickupDetails) !== JSON.stringify(pickupDetails || null)) {
             attempt = null;
@@ -420,9 +457,21 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
   const requestTypeLabel = booking_type === 'Pick up' ? 'Pickup' : 'Walk-in';
   const footerHint = booking_type === 'Pick up' && !pickupAddress.trim()
       ? 'Add the pickup and delivery address to continue.'
+      : booking_type === 'Pick up' && pickupAddressTooLong
+        ? 'Shorten the pickup address. The selected pin is saved separately.'
+        : booking_type === 'Pick up' && !hasValidPickupCoordinate
+          ? 'Pin your pickup location on the map to continue.'
       : !hasValidSelectedService
         ? 'Select a service to continue.'
         : null;
+  const isSubmitDisabled =
+    isSubmitting ||
+    !attemptLoaded ||
+    profileLoading ||
+    servicesLoading ||
+    !hasValidSelectedService ||
+    (booking_type === 'Pick up' &&
+      (pickupAddressTooLong || !hasValidPickupCoordinate || !pickupAddress.trim()));
   const bannerOpacity = scrollY.interpolate({
     inputRange: [0, 150],
     outputRange: [1, 0],
@@ -576,6 +625,15 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
                 textAlignVertical="top"
                 accessibilityLabel="Pickup and delivery address"
               />
+              <PickupLocationPicker
+                selectedCoordinate={pickupCoordinate}
+                onLocationSelected={setPickupCoordinate}
+              />
+              {pickupAddressTooLong ? (
+                <Text style={styles.locationAddressError} accessibilityRole="alert">
+                  The address must be 255 characters or fewer. Shorten it to continue.
+                </Text>
+              ) : null}
             </View>
           ) : null}
         </View>
@@ -675,24 +733,10 @@ export default function LaundryRequestReviewScreen({ navigation, route }: Props)
           <TouchableOpacity
             style={[
               styles.submitButton,
-              (isSubmitting ||
-                !attemptLoaded ||
-                profileLoading ||
-                servicesLoading ||
-                !hasValidSelectedService ||
-                (booking_type === 'Pick up' && !pickupAddress.trim()))
-                ? styles.disabledButton
-                : null,
+              isSubmitDisabled && styles.disabledButton,
             ]}
             onPress={handleSubmit}
-            disabled={
-              isSubmitting ||
-              !attemptLoaded ||
-              profileLoading ||
-              servicesLoading ||
-              !hasValidSelectedService ||
-              (booking_type === 'Pick up' && !pickupAddress.trim())
-            }
+            disabled={isSubmitDisabled}
             activeOpacity={0.85}
           >
             <Text style={styles.submitButtonText}>
@@ -865,7 +909,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     backgroundColor: '#fff',
   },
-  addressInput: { minHeight: 76 },
+  addressInput: { minHeight: 76, marginBottom: 12 },
   label: { color: '#77879a', fontSize: 12, marginBottom: 3 },
   value: { color: '#26364a', fontSize: 14, lineHeight: 20, fontWeight: '600' },
   profileHeader: {
@@ -885,6 +929,7 @@ const styles = StyleSheet.create({
   profileDetails: { marginTop: 2, gap: 2 },
   profileField: { marginBottom: 12 },
   profileFieldLabel: { color: '#64748b', fontSize: 12, fontWeight: '600', marginBottom: 6 },
+  locationAddressError: { color: '#b91c1c', fontSize: 12, lineHeight: 17, marginTop: 7 },
   profileInput: {
     minHeight: 48,
     borderWidth: 1,
